@@ -61,8 +61,10 @@ class TransferSessionTest {
         ask: suspend (Hello, Offer) -> Boolean,
     ) = async {
         val hello = ch.receive()!!.decode<Hello>()
-        TransferSession.receive(ch, hello, receiverInfo, senderFp, trust, policy, sink, ask)
+        TransferSession.receive(ch, hello, receiverInfo, senderFp, trust, policy, sink) { h, o -> decision(ask(h, o)) }
     }
+
+    private fun decision(accept: Boolean) = if (accept) OfferDecision.ACCEPT else OfferDecision.DECLINE
 
     private fun senderHello(version: Int = 1, intent: Intent = Intent.transfer) =
         Hello(version, senderInfo.deviceId, senderInfo.deviceName, senderInfo.platform, intent)
@@ -342,6 +344,22 @@ class TransferSessionTest {
     }
 
     @Test
+    fun busyDecisionRejectsWithBusy() = runTest(timeout = 10.seconds) {
+        val (c, s) = inMemoryChannelPair()
+        val sink = MemoryFileSink()
+        val receiver = async {
+            val hello = s.receive()!!.decode<Hello>()
+            TransferSession.receive(s, hello, receiverInfo, senderFp, trustStore(), ReceivePolicy.ASK, sink) { _, _ ->
+                OfferDecision.BUSY
+            }
+        }
+        val sent = TransferSession.send(c, senderInfo, listOf(OutgoingItem.Text("hi")), transferId)
+        assertEquals(TransferResult.Rejected("busy"), sent)
+        assertEquals(TransferResult.Rejected("busy"), receiver.await())
+        assertTrue(sink.files.isEmpty() && sink.temps.isEmpty())
+    }
+
+    @Test
     fun askThrowingCancellationIsDecline() = runTest(timeout = 10.seconds) {
         val (c, s) = inMemoryChannelPair()
         val receiver = startReceiver(s, trustStore(), MemoryFileSink()) { _, _ -> throw CancellationException("dismissed") }
@@ -383,7 +401,7 @@ class TransferSessionTest {
         val (c, s) = inMemoryChannelPair()
         val result = TransferSession.receive(
             s, senderHello(version = 2), receiverInfo, senderFp, trustStore(), ReceivePolicy.ASK, MemoryFileSink(),
-        ) { _, _ -> true }
+        ) { _, _ -> OfferDecision.ACCEPT }
         assertEquals(TransferResult.Failed("version"), result)
         assertEquals("version", c.readError().code)
     }
@@ -393,7 +411,7 @@ class TransferSessionTest {
         val (c, s) = inMemoryChannelPair()
         val result = TransferSession.receive(
             s, senderHello(intent = Intent.pair), receiverInfo, senderFp, trustStore(), ReceivePolicy.ASK, MemoryFileSink(),
-        ) { _, _ -> true }
+        ) { _, _ -> OfferDecision.ACCEPT }
         assertEquals(TransferResult.Failed("protocol"), result)
         assertEquals("protocol", c.readError().code)
     }

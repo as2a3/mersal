@@ -11,6 +11,7 @@ import com.aslan.mersal.protocol.ProtocolException
 import com.aslan.mersal.protocol.capDeviceName
 import com.aslan.mersal.protocol.decode
 import com.aslan.mersal.protocol.jsonFrame
+import com.aslan.mersal.transfer.OfferDecision
 import com.aslan.mersal.transfer.TransferResult
 import com.aslan.mersal.transfer.TransferSession
 import kotlinx.coroutines.CancellationException
@@ -78,8 +79,12 @@ internal class IncomingHandler(private val node: MersalNode) {
                 conn, hello, node.localInfo(core), conn.peerFingerprint, core.trust, node.currentPolicy,
                 DirectoryFileSink(node.receiveDir),
             ) { from, offer ->
-                // Only one incoming prompt at a time: a concurrent untrusted offer is declined.
-                node.prompt(node.incomingSlot) { IncomingPrompt(from.deviceName, offer.items, trusted = false, respond = it) } ?: false
+                // Only one incoming prompt at a time: a concurrent untrusted offer is refused as busy.
+                when (node.prompt(node.incomingSlot) { IncomingPrompt(from.deviceName, offer.items, trusted = false, respond = it) }) {
+                    true -> OfferDecision.ACCEPT
+                    false -> OfferDecision.DECLINE
+                    null -> OfferDecision.BUSY
+                }
             }
         } catch (e: CancellationException) {
             throw e

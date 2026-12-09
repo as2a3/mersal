@@ -100,7 +100,8 @@ commitment, so a forced match succeeds with probability only 1/10^4 per attempt.
 3. The receiver decides:
    - If the peer fingerprint is trusted under that deviceId, accept automatically.
    - Else if the policy is `ONLY_MY_DEVICES`, send REJECT{untrusted}.
-   - Otherwise ask the user and send ACCEPT or REJECT{declined}.
+   - Otherwise ask the user and send ACCEPT or REJECT{declined}. If another offer is
+     already waiting for the user, send REJECT{busy} without asking.
 4. After ACCEPT, the sender handles each `file` item in order. It sends CHUNK frames
    totalling exactly `size` bytes, then ITEM_END{index, sha256}. Text and link items
    send nothing extra. The sender ends with DONE.

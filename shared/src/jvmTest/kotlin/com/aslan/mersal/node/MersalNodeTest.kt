@@ -496,6 +496,27 @@ class MersalNodeTest {
     }
 
     @Test
+    fun secondConcurrentUntrustedOfferIsRejectedBusy() = blocking {
+        val b = TestNode("B").start()
+        val first = DeviceIdentity.loadOrCreate(File(root, "first.p12"), "pw".toCharArray())
+        val second = DeviceIdentity.loadOrCreate(File(root, "second.p12"), "pw".toCharArray())
+        fun sendFrom(id: DeviceIdentity, name: String) = scope.async {
+            TlsTransport(id).connect("127.0.0.1", b.node.port).use { conn ->
+                TransferSession.send(conn, LocalInfo(id.deviceId, name, "test"), listOf(OutgoingItem.Text("hey")), "t1")
+            }
+        }
+        val firstResult = sendFrom(first, "First")
+        val prompt = b.node.incomingPrompt.awaitValue { it }
+        assertEquals("First", prompt.peerName)
+
+        assertEquals(TransferResult.Rejected("busy"), sendFrom(second, "Second").await())
+        assertEquals(prompt, b.node.incomingPrompt.value)
+
+        prompt.respond(false)
+        assertEquals(TransferResult.Rejected("declined"), firstResult.await())
+    }
+
+    @Test
     fun settingsWithoutNameKeepPolicyAndUseDefaultName() = blocking {
         val dataDir = File(root, "S-data").apply { mkdirs() }
         File(dataDir, "settings.json").writeText("""{"policy":"ONLY_MY_DEVICES"}""")

@@ -68,6 +68,9 @@ sealed interface ReceivedItem {
 
 enum class ReceivePolicy { ASK, ONLY_MY_DEVICES }
 
+/** The local answer to an offer: accept it, decline it, or refuse it as busy (another offer is pending). */
+enum class OfferDecision { ACCEPT, DECLINE, BUSY }
+
 sealed interface TransferResult {
     data class Sent(val count: Int) : TransferResult
 

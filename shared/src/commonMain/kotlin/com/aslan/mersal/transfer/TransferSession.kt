@@ -93,7 +93,8 @@ object TransferSession {
      * Receiving side. [firstHello] is the sender's HELLO, already read by the caller to dispatch
      * on intent; [peerFp] is the fingerprint observed in TLS. The offer is accepted automatically
      * only if [trust] holds [peerFp] under the sender's deviceId; otherwise it is rejected
-     * ("untrusted") under [ReceivePolicy.ONLY_MY_DEVICES], or [ask]ed about.
+     * ("untrusted") under [ReceivePolicy.ONLY_MY_DEVICES], or [ask]ed about: [OfferDecision.DECLINE]
+     * rejects it as "declined", [OfferDecision.BUSY] as "busy".
      *
      * [ask] must be cancellable (e.g. built on suspendCancellableCoroutine): it is cancelled when
      * the peer sends anything or disconnects before the local user answers. If it throws a
@@ -111,7 +112,7 @@ object TransferSession {
         trust: TrustStore,
         policy: ReceivePolicy,
         sink: FileSink,
-        ask: suspend (Hello, Offer) -> Boolean,
+        ask: suspend (Hello, Offer) -> OfferDecision,
     ): TransferResult = ch.guarded<TransferResult>(TransferResult::Failed, this::errorMessage) {
         checkHello(firstHello)
         ch.sendOrAbort(helloFrame(local))
@@ -129,8 +130,10 @@ object TransferSession {
                 ch.trySend(jsonFrame(FrameType.REJECT, Reject("untrusted")))
                 return@guarded TransferResult.Rejected("untrusted")
             }
-            else -> askPhase(ch, firstHello, offer, ask)
-                ?: return@guarded TransferResult.Rejected("declined")
+            else -> when (val outcome = askPhase(ch, firstHello, offer, ask)) {
+                is AskOutcome.Accepted -> outcome.firstFrame
+                is AskOutcome.Refused -> return@guarded TransferResult.Rejected(outcome.reason)
+            }
         }
 
         val reader = FrameReader(ch, firstFrame)
@@ -148,14 +151,14 @@ object TransferSession {
     /**
      * Asks the local user while concurrently reading the peer. Anything from the peer before the
      * answer (a frame, an ERROR or a disconnect) cancels the prompt and ends the session.
-     * Returns the first frame after ACCEPT, or null if the user declined.
+     * Returns the first frame after ACCEPT, or the REJECT reason sent.
      */
     private suspend fun askPhase(
         ch: FrameChannel,
         hello: Hello,
         offer: Offer,
-        ask: suspend (Hello, Offer) -> Boolean,
-    ): Frame? = coroutineScope {
+        ask: suspend (Hello, Offer) -> OfferDecision,
+    ): AskOutcome = coroutineScope {
         // Waits on the local user's decision, so the transport allows it the long timeout.
         val peerFrame = async(AwaitingUserDecision) {
             try {
@@ -170,7 +173,7 @@ object TransferSession {
             } catch (e: CancellationException) {
                 // Rethrows if we were cancelled; a callback that cancels itself counts as a decline.
                 currentCoroutineContext().ensureActive()
-                false
+                OfferDecision.DECLINE
             }
         }
 
@@ -185,11 +188,13 @@ object TransferSession {
             throw protocolAbort()
         }
 
-        if (!localAnswer.await()) {
+        val decision = localAnswer.await()
+        if (decision != OfferDecision.ACCEPT) {
+            val reason = if (decision == OfferDecision.BUSY) "busy" else "declined"
             // Send before cancelling the pending read: cancelling a socket read may close the channel.
-            ch.trySend(jsonFrame(FrameType.REJECT, Reject("declined")))
+            ch.trySend(jsonFrame(FrameType.REJECT, Reject(reason)))
             peerFrame.cancel()
-            return@coroutineScope null
+            return@coroutineScope AskOutcome.Refused(reason)
         }
         try {
             ch.sendOrAbort(Frame(FrameType.ACCEPT, ByteArray(0)))
@@ -197,7 +202,13 @@ object TransferSession {
             peerFrame.cancel()
             throw e
         }
-        peerFrame.await().getOrThrow()
+        AskOutcome.Accepted(peerFrame.await().getOrThrow())
+    }
+
+    private sealed interface AskOutcome {
+        class Accepted(val firstFrame: Frame) : AskOutcome
+
+        class Refused(val reason: String) : AskOutcome
     }
 
     /** Streams one file into a temp name, verifies size and SHA-256, then commits it. */
