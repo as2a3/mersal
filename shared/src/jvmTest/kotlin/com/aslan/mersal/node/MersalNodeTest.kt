@@ -91,7 +91,12 @@ class MersalNodeTest {
         override val peers = MutableStateFlow<List<PeerEndpoint>>(emptyList())
         var advert: Advert? = null
 
+        @Volatile
+        var starts = 0
+
         override suspend fun start(self: Advert) {
+            check(advert == null) { "Discovery already started" } // Like NsdDiscovery.
+            starts++
             advert = self
         }
 
@@ -441,6 +446,45 @@ class MersalNodeTest {
         prompt.respond(true)
         assertEquals(TransferResult.Sent(1), result.await())
         assertEquals(ReceivedItem.Text("hey"), b.awaitEvent<NodeEvent.Received>().item)
+    }
+
+    @Test
+    fun discoveryPausesAndResumesWhileListenerStaysUp() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        pair(a, b)
+        assertEquals("A", a.discovery.advert?.name)
+
+        a.node.setDiscoveryActive(false)
+        assertNull(a.discovery.advert)
+        a.node.setDiscoveryActive(false) // Idempotent.
+        a.node.setName("A2") // Paused: nothing is advertised.
+        delay(200)
+        assertNull(a.discovery.advert)
+
+        // The listener is still up: a paired device can still send while discovery is paused.
+        b.node.send(a.node.deviceId, listOf(OutgoingItem.Text("still here")))
+        assertEquals(ReceivedItem.Text("still here"), a.awaitEvent<NodeEvent.Received>().item)
+
+        a.node.setDiscoveryActive(true)
+        assertEquals("A2", a.discovery.advert?.name)
+        val starts = a.discovery.starts
+        a.node.setDiscoveryActive(true) // Idempotent: no second start.
+        assertEquals(starts, a.discovery.starts)
+
+        a.node.stop()
+        a.node.setDiscoveryActive(true) // After stop: nothing.
+        assertNull(a.discovery.advert)
+    }
+
+    @Test
+    fun discoveryPausedBeforeStartIsNotStarted() = blocking {
+        val a = TestNode("A")
+        a.node.setDiscoveryActive(false)
+        a.start()
+        assertNull(a.discovery.advert)
+        a.node.setDiscoveryActive(true)
+        assertEquals("A", a.discovery.advert?.name)
     }
 
     @Test

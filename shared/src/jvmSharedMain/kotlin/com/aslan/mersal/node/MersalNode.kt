@@ -89,6 +89,12 @@ class MersalNode(
     /** Set under [discoveryLock] by [stop]; nothing is advertised afterwards. */
     private var stopped = false
 
+    /** Under [discoveryLock]: whether discovery should run (see [setDiscoveryActive]). */
+    private var discoveryWanted = true
+
+    /** Under [discoveryLock]: whether [discovery] is currently started. */
+    private var discoveryRunning = false
+
     @Volatile
     private var core: NodeCore? = null
 
@@ -153,7 +159,7 @@ class MersalNode(
         trusted.value = started.trust.peers.value
         scope.launch { started.trust.peers.collect { trusted.value = it } }
         selfId.value = started.identity.deviceId
-        discoveryLock.withLock { if (!stopped) discovery.start(advert(started)) }
+        discoveryLock.withLock { syncDiscovery() }
     }
 
     /**
@@ -164,6 +170,7 @@ class MersalNode(
         try {
             discoveryLock.withLock {
                 stopped = true
+                discoveryRunning = false
                 discovery.stop()
             }
         } catch (e: CancellationException) {
@@ -175,6 +182,30 @@ class MersalNode(
         persistJob.complete()
         persistJob.join()
         job.cancelAndJoin()
+    }
+
+    /**
+     * Pauses (false) or resumes (true) advertising and browsing, e.g. while the app is in the
+     * background. The listener keeps running. Before [start] this only sets whether start()
+     * advertises; after [stop] it does nothing.
+     */
+    suspend fun setDiscoveryActive(active: Boolean) {
+        discoveryLock.withLock {
+            discoveryWanted = active
+            syncDiscovery()
+        }
+    }
+
+    /** Starts or stops [discovery] to match [discoveryWanted]. Call with [discoveryLock] held. */
+    private suspend fun syncDiscovery() {
+        val c = core?.takeIf { discoveryWanted && !stopped } // Non-null iff discovery should run.
+        if (c != null && !discoveryRunning) {
+            discovery.start(advert(c))
+            discoveryRunning = true
+        } else if (c == null && discoveryRunning) {
+            discoveryRunning = false
+            discovery.stop()
+        }
     }
 
     /** Adds or replaces (by deviceId) a peer reachable at a known address, e.g. typed by the user. */
@@ -201,9 +232,11 @@ class MersalNode(
         scope.launch {
             try {
                 discoveryLock.withLock {
-                    if (stopped) return@withLock
+                    if (stopped || !discoveryRunning) return@withLock // Paused: start() will use the new name.
+                    discoveryRunning = false
                     discovery.stop()
                     discovery.start(advert(c))
+                    discoveryRunning = true
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -9,13 +9,18 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import androidx.core.content.FileProvider
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.aslan.mersal.discovery.NsdDiscovery
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.ui.MersalViewModel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -43,8 +48,9 @@ private class AppActions(private val app: Application) : PlatformActions {
 }
 
 /**
- * Holds the single [MersalNode] and the app-lifetime [MersalViewModel]. Choice for this phase: the node is
- * started once and lives as long as the process; it is not stopped when activities are destroyed.
+ * Holds the single [MersalNode] and the app-lifetime [MersalViewModel]. The node is started once and its
+ * listener lives as long as the process; discovery (NSD and the multicast lock) runs only while the app
+ * is in the foreground (ProcessLifecycleOwner ON_START/ON_STOP).
  */
 class MersalApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -59,6 +65,29 @@ class MersalApp : Application() {
     override fun onCreate() {
         super.onCreate()
         val vm = viewModel // collecting starts before the node does
+        // Not yet started at this point; ON_START follows when an activity becomes visible.
+        val foreground = MutableStateFlow(false)
+        ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onStart(owner: LifecycleOwner) {
+                foreground.value = true
+            }
+
+            override fun onStop(owner: LifecycleOwner) {
+                foreground.value = false
+            }
+        })
+        // One collector applies the changes in order; only the latest state matters.
+        appScope.launch {
+            foreground.collect { active ->
+                try {
+                    node.setDiscoveryActive(active)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    vm.reportError("Discovery could not ${if (active) "start" else "stop"}: ${e.message ?: e::class.simpleName}")
+                }
+            }
+        }
         appScope.launch {
             try {
                 node.start()
