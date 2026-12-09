@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import com.aslan.mersal.discovery.JmDnsDiscovery
+import com.aslan.mersal.discovery.lanBindAddress
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.PlatformActions
@@ -68,7 +69,8 @@ fun main() {
         saveDir = File(home, "Downloads/Mersal"),
         platform = "desktop",
         defaultName = hostName,
-        discovery = JmDnsDiscovery(),
+        // Bind mDNS to the LAN explicitly: the default can land on a VPN tunnel (see lanBindAddress).
+        discovery = JmDnsDiscovery(lanBindAddress()),
         scope = scope,
     )
     // Created before start() so no event is missed.
