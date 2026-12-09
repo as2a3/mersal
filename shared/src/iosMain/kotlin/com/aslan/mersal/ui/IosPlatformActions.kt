@@ -6,6 +6,10 @@ import platform.Photos.PHAccessLevelAddOnly
 import platform.Photos.PHAssetChangeRequest
 import platform.Photos.PHAuthorizationStatusAuthorized
 import platform.Photos.PHAuthorizationStatusLimited
+import platform.Photos.PHAuthorizationStatusRestricted
+import platform.Foundation.NSFileManager
+import com.aslan.mersal.platform.nwLog
+import kotlin.concurrent.AtomicInt
 import platform.Photos.PHPhotoLibrary
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
@@ -43,42 +47,62 @@ class IosPlatformActions(
     override fun fileActions(path: String): List<FileAction> =
         if (isPhotoLibraryMedia(path)) listOf(FileAction("Save to Photos") { saveToPhotos(path) }) else emptyList()
 
+    /** Paths being saved; touched only on the main queue. */
+    private val saving = InFlight()
+
     /**
      * Add-only Photos access, then one asset-creation change. Photos completion handlers run on
      * arbitrary threads and an uncaught Kotlin exception there aborts the app, so everything is
-     * caught and the result is reported from the main queue.
+     * caught and the result is reported (and the in-flight entry cleared) on the main queue.
+     * Invoked from a UI click, so on main; a tap for a path already being saved does nothing.
      */
     private fun saveToPhotos(path: String) {
-        val report = { error: Boolean, message: String -> onMain { if (error) onError(message) else onInfo(message) } }
+        if (!saving.tryStart(path)) return
+        val finish = { error: Boolean, message: String ->
+            onMain {
+                saving.finish(path)
+                if (error) onError(message) else onInfo(message)
+            }
+        }
         try {
+            if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
+                saving.finish(path)
+                return onError("Couldn't save to Photos: file not found")
+            }
             PHPhotoLibrary.requestAuthorizationForAccessLevel(PHAccessLevelAddOnly) { status ->
                 try {
-                    if (status != PHAuthorizationStatusAuthorized && status != PHAuthorizationStatusLimited) {
-                        report(true, "Allow Mersal to add to Photos in Settings")
-                        return@requestAuthorizationForAccessLevel
+                    when (status) {
+                        PHAuthorizationStatusAuthorized, PHAuthorizationStatusLimited -> Unit
+                        PHAuthorizationStatusRestricted -> return@requestAuthorizationForAccessLevel finish(true, "Saving to Photos is restricted on this device")
+                        else -> return@requestAuthorizationForAccessLevel finish(true, "Allow Mersal to add to Photos in Settings")
                     }
                     val url = NSURL.fileURLWithPath(path)
                     val video = isPhotoLibraryVideo(path)
+                    val created = AtomicInt(0)
                     PHPhotoLibrary.sharedPhotoLibrary().performChanges({
                         try {
-                            if (video) PHAssetChangeRequest.creationRequestForAssetFromVideoAtFileURL(url)
+                            val request = if (video) PHAssetChangeRequest.creationRequestForAssetFromVideoAtFileURL(url)
                             else PHAssetChangeRequest.creationRequestForAssetFromImageAtFileURL(url)
+                            if (request != null) created.value = 1
                         } catch (e: Throwable) {
-                            // Cannot propagate out of the block; the completion handler then reports failure.
+                            nwLog("Save to Photos: creation request threw: ${e.message ?: e::class.simpleName}")
                         }
                     }) { ok, err ->
                         try {
-                            if (ok) report(false, "Saved to Photos")
-                            else report(true, "Couldn't save to Photos: ${err?.localizedDescription ?: "unknown error"}")
-                        } catch (_: Throwable) {
+                            val (isError, message) = photosSaveOutcome(ok, created.value == 1, err?.localizedDescription)
+                            finish(isError, message)
+                        } catch (e: Throwable) {
+                            nwLog("Save to Photos: completion failed: ${e.message ?: e::class.simpleName}")
+                            finish(true, "Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
                         }
                     }
                 } catch (e: Throwable) {
-                    report(true, "Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
+                    finish(true, "Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
                 }
             }
         } catch (e: Throwable) {
-            report(true, "Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
+            saving.finish(path)
+            onError("Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
         }
     }
 
@@ -98,7 +122,8 @@ private val PHOTO_VIDEO_EXTENSIONS = setOf("mov", "mp4", "m4v")
 
 private fun extensionOf(name: String): String? {
     val base = name.substringAfterLast('/')
-    return if ('.' in base) base.substringAfterLast('.').lowercase() else null
+    val dot = base.lastIndexOf('.')
+    return if (dot > 0) base.substring(dot + 1).lowercase() else null
 }
 
 /** True for names Photos can import (by extension, case-insensitive). */
@@ -106,3 +131,25 @@ internal fun isPhotoLibraryMedia(name: String): Boolean =
     extensionOf(name).let { it != null && (it in PHOTO_IMAGE_EXTENSIONS || it in PHOTO_VIDEO_EXTENSIONS) }
 
 internal fun isPhotoLibraryVideo(name: String): Boolean = extensionOf(name) in PHOTO_VIDEO_EXTENSIONS
+
+/** Paths with a save under way. Not thread-safe: main queue only. */
+internal class InFlight {
+    private val paths = HashSet<String>()
+
+    /** False if [path] is already in flight. */
+    fun tryStart(path: String): Boolean = paths.add(path)
+
+    fun finish(path: String) {
+        paths.remove(path)
+    }
+}
+
+/**
+ * What to tell the user after performChanges completed: (isError, message). A null creation request
+ * leaves an empty change that "succeeds", so it must not read as saved.
+ */
+internal fun photosSaveOutcome(ok: Boolean, requestCreated: Boolean, errorText: String?): Pair<Boolean, String> = when {
+    !ok -> true to "Couldn't save to Photos: ${errorText ?: "unknown error"}"
+    !requestCreated -> true to "Couldn't save to Photos: unreadable file"
+    else -> false to "Saved to Photos"
+}
