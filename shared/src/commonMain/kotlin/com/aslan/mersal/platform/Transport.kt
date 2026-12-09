@@ -1,0 +1,27 @@
+package com.aslan.mersal.platform
+
+import com.aslan.mersal.protocol.Fingerprint
+import com.aslan.mersal.protocol.FrameChannel
+
+/** An authenticated, encrypted frame channel to a peer. */
+interface SecureConnection : FrameChannel {
+    /** Fingerprint of the certificate the peer presented during the handshake. */
+    val peerFingerprint: Fingerprint
+}
+
+/** A bound listening endpoint. Closing it stops accepting new connections. */
+interface Listener : AutoCloseable {
+    val port: Int
+}
+
+interface SecureTransport {
+    val localFingerprint: Fingerprint
+
+    /**
+     * Binds [port] (0 = ephemeral) and returns once bound. Each accepted connection runs
+     * [onConnection] in its own coroutine and is closed when the callback returns.
+     */
+    suspend fun listen(port: Int = 0, onConnection: suspend (SecureConnection) -> Unit): Listener
+
+    suspend fun connect(host: String, port: Int): SecureConnection
+}

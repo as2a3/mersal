@@ -1,0 +1,154 @@
+package com.aslan.mersal.platform
+
+import com.aslan.mersal.protocol.Fingerprint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509ExtendedTrustManager
+
+/**
+ * Mutually authenticated TLS 1.3 over TCP. The TLS layer accepts any peer certificate; callers
+ * enforce trust using [SecureConnection.peerFingerprint].
+ */
+class TlsTransport(
+    private val identity: DeviceIdentity,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : SecureTransport {
+    override val localFingerprint: Fingerprint get() = identity.fingerprint
+
+    private val sslContext: SSLContext by lazy {
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(identity.keyStore, identity.keyPassword)
+        }
+        SSLContext.getInstance(TLS_13).apply { init(kmf.keyManagers, arrayOf(AcceptAllTrustManager), null) }
+    }
+
+    override suspend fun listen(port: Int, onConnection: suspend (SecureConnection) -> Unit): Listener =
+        withContext(dispatcher) {
+            val server = sslContext.serverSocketFactory.createServerSocket(port) as SSLServerSocket
+            server.enabledProtocols = arrayOf(TLS_13)
+            server.needClientAuth = true
+            TlsListener(server, dispatcher, onConnection).also { it.start() }
+        }
+
+    override suspend fun connect(host: String, port: Int): SecureConnection {
+        val socket = sslContext.socketFactory.createSocket() as SSLSocket
+        try {
+            return runBlockingIo(dispatcher, socket) {
+                socket.enabledProtocols = arrayOf(TLS_13)
+                socket.sslParameters = socket.sslParameters.apply { endpointIdentificationAlgorithm = null }
+                socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+                handshake(socket, dispatcher)
+            }
+        } catch (e: Throwable) {
+            socket.closeQuietly()
+            throw e
+        }
+    }
+
+    private companion object {
+        const val TLS_13 = "TLSv1.3"
+        const val CONNECT_TIMEOUT_MS = 10_000
+    }
+}
+
+private const val HANDSHAKE_TIMEOUT_MS = 10_000
+private const val ACCEPT_RETRY_DELAY_MS = 100L
+
+/** Performs the TLS handshake (bounded by a read timeout) and wraps the socket. */
+private fun handshake(socket: SSLSocket, dispatcher: CoroutineDispatcher): SocketFrameChannel {
+    socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+    socket.startHandshake()
+    socket.soTimeout = 0
+    val peerCert = socket.session.peerCertificates.first()
+    return SocketFrameChannel(socket, Fingerprint.ofDer(peerCert.encoded), dispatcher)
+}
+
+private class TlsListener(
+    private val server: SSLServerSocket,
+    private val dispatcher: CoroutineDispatcher,
+    private val onConnection: suspend (SecureConnection) -> Unit,
+) : Listener {
+    override val port: Int = server.localPort
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val openSockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val closed = AtomicBoolean(false)
+
+    fun start() {
+        scope.launch {
+            while (isActive) {
+                val socket = try {
+                    server.accept() as SSLSocket
+                } catch (e: IOException) {
+                    if (closed.get()) break
+                    delay(ACCEPT_RETRY_DELAY_MS) // e.g. out of file descriptors; don't spin.
+                    continue
+                }
+                openSockets += socket
+                if (closed.get()) {
+                    // Raced with close(): it may already have swept openSockets.
+                    socket.closeQuietly()
+                    break
+                }
+                launch { serve(socket) }
+            }
+        }
+    }
+
+    private suspend fun serve(socket: SSLSocket) {
+        try {
+            val connection = try {
+                handshake(socket, dispatcher)
+            } catch (e: IOException) {
+                return // Not a valid TLS peer; drop it and keep accepting.
+            }
+            connection.use { onConnection(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A failing handler must not take down the listener.
+        } finally {
+            socket.closeQuietly()
+            openSockets -= socket
+        }
+    }
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        server.closeQuietly()
+        scope.cancel()
+        // Blocking reads ignore cancellation; closing the sockets unblocks the handlers.
+        openSockets.forEach { it.closeQuietly() }
+        openSockets.clear()
+    }
+}
+
+/** Accepts every certificate chain: trust is decided by the application via fingerprints. */
+private object AcceptAllTrustManager : X509ExtendedTrustManager() {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = Unit
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = Unit
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}
