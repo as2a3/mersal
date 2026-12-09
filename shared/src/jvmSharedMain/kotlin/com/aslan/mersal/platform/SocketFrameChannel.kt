@@ -31,6 +31,8 @@ internal class SocketFrameChannel(
     private val sendMutex = Mutex()
     private val closed = AtomicBoolean(false)
 
+    val isClosed: Boolean get() = closed.get()
+
     /** Negotiated TLS protocol version, e.g. "TLSv1.3". */
     val protocol: String get() = socket.session.protocol
 
@@ -56,7 +58,9 @@ internal class SocketFrameChannel(
 
 /**
  * Runs blocking [block] on [dispatcher]. Coroutine cancellation cannot interrupt blocking socket
- * I/O, so if the caller is cancelled before [block] finishes, [resource] is closed to unblock it.
+ * I/O, so if the caller is cancelled, [resource] is always closed: to unblock the I/O thread, and
+ * because a result that completed concurrently with the cancellation (e.g. a frame already read)
+ * is discarded, leaving the stream in an unusable state.
  */
 internal suspend fun <T> runBlockingIo(dispatcher: CoroutineDispatcher, resource: AutoCloseable, block: () -> T): T {
     // Unparented on purpose: the caller awaits it, and a failure stays inside the Deferred.
@@ -64,7 +68,7 @@ internal suspend fun <T> runBlockingIo(dispatcher: CoroutineDispatcher, resource
     try {
         return io.await()
     } catch (e: CancellationException) {
-        if (!io.isCompleted) resource.closeQuietly()
+        resource.closeQuietly()
         throw e
     }
 }

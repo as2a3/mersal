@@ -7,12 +7,15 @@ import com.aslan.mersal.protocol.Hello
 import com.aslan.mersal.protocol.Intent
 import com.aslan.mersal.protocol.decode
 import com.aslan.mersal.protocol.jsonFrame
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -20,13 +23,18 @@ import java.io.File
 import java.net.Socket
 import java.nio.file.Files
 import java.security.interfaces.ECPublicKey
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TlsTransportTest {
     private val password = "test-password".toCharArray()
@@ -142,18 +150,30 @@ class TlsTransportTest {
         assert(result.isFailure) { "connect should fail after listener close" }
     }
 
+    /**
+     * Listener.close() both closes the handler's channel and cancels the handler, so the blocked
+     * receive() ends either by returning null (channel closed) or by the handler being cancelled,
+     * depending on which wins. It must never hang or surface a raw SocketException.
+     */
     @Test
     fun closingListenerUnblocksActiveHandlers() = withTimeoutBlocking {
-        val handlerReceived = CompletableDeferred<Frame?>()
+        val outcome = CompletableDeferred<String>()
         val started = CompletableDeferred<Unit>()
         val listener = TlsTransport(identity("a")).listen { conn ->
             started.complete(Unit)
-            handlerReceived.complete(runCatching { conn.receive() }.getOrNull())
+            try {
+                outcome.complete(if (conn.receive() == null) "null" else "frame")
+            } catch (e: CancellationException) {
+                outcome.complete("cancelled")
+                throw e
+            } catch (e: Exception) {
+                outcome.complete("threw $e")
+            }
         }
         TlsTransport(identity("b")).connect("127.0.0.1", listener.port).use { client ->
             started.await()
             listener.close()
-            assertNull(handlerReceived.await())
+            assertContains(listOf("null", "cancelled"), outcome.await())
             assertNull(client.receive()) // server side went away
         }
     }
@@ -174,6 +194,8 @@ class TlsTransportTest {
         TlsTransport(identity("a")).listen { conn -> conn.receive() }.use { listener ->
             val client = TlsTransport(identity("b")).connect("127.0.0.1", listener.port)
             assertNull(withTimeoutOrNull(100) { client.receive() })
+            assertTrue((client as SocketFrameChannel).isClosed)
+            assertNull(client.receive())
             assertFailsWith<java.io.IOException> { client.send(Frame(FrameType.DONE, ByteArray(0))) }
             client.close()
         }
@@ -192,5 +214,26 @@ class TlsTransportTest {
                 assertEquals(frames.toSet(), received.await().toSet())
             }
         }
+    }
+
+    /**
+     * Cancellation racing a completed read: the result is discarded, so the resource must still be
+     * closed or the stream silently skips a frame. The caller's single thread is kept busy while the
+     * I/O finishes, so the cancellation lands after completion but before the caller resumes.
+     */
+    @Test
+    fun cancellationAfterIoCompletedStillClosesResource() = withTimeoutBlocking {
+        val closed = AtomicBoolean(false)
+        val ioDone = CountDownLatch(1)
+        val job = launch {
+            runBlockingIo(Dispatchers.IO, { closed.set(true) }) { "frame".also { ioDone.countDown() } }
+        }
+        yield() // let job start and suspend in await()
+        assertTrue(ioDone.await(5, TimeUnit.SECONDS))
+        Thread.sleep(100) // the Deferred completes; its continuation is queued on this busy thread
+        job.cancel()
+        job.join()
+        assertTrue(job.isCancelled)
+        assertTrue(closed.get(), "resource must be closed when the caller is cancelled")
     }
 }

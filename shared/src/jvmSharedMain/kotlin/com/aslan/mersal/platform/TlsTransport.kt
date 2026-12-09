@@ -90,7 +90,8 @@ private class TlsListener(
     override val port: Int = server.localPort
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    private val openSockets = ConcurrentHashMap.newKeySet<Socket>()
+    /** Accepted sockets mid-handshake, and established channels; closed by [close]. */
+    private val open = ConcurrentHashMap.newKeySet<AutoCloseable>()
     private val closed = AtomicBoolean(false)
 
     fun start() {
@@ -103,9 +104,9 @@ private class TlsListener(
                     delay(ACCEPT_RETRY_DELAY_MS) // e.g. out of file descriptors; don't spin.
                     continue
                 }
-                openSockets += socket
+                open += socket
                 if (closed.get()) {
-                    // Raced with close(): it may already have swept openSockets.
+                    // Raced with close(): it may already have swept open.
                     socket.closeQuietly()
                     break
                 }
@@ -115,12 +116,19 @@ private class TlsListener(
     }
 
     private suspend fun serve(socket: SSLSocket) {
+        var tracked: AutoCloseable = socket
         try {
             val connection = try {
                 handshake(socket, dispatcher)
             } catch (e: IOException) {
                 return // Not a valid TLS peer; drop it and keep accepting.
             }
+            // Track the channel instead of the raw socket so close() marks it closed and a
+            // pending receive() returns null rather than throwing.
+            open += connection
+            open -= socket
+            tracked = connection
+            if (closed.get()) connection.close() // Raced with close()'s sweep.
             connection.use { onConnection(it) }
         } catch (e: CancellationException) {
             throw e
@@ -128,7 +136,7 @@ private class TlsListener(
             // A failing handler must not take down the listener.
         } finally {
             socket.closeQuietly()
-            openSockets -= socket
+            open -= tracked
         }
     }
 
@@ -137,8 +145,8 @@ private class TlsListener(
         server.closeQuietly()
         scope.cancel()
         // Blocking reads ignore cancellation; closing the sockets unblocks the handlers.
-        openSockets.forEach { it.closeQuietly() }
-        openSockets.clear()
+        open.forEach { it.closeQuietly() }
+        open.clear()
     }
 }
 
