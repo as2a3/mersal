@@ -47,6 +47,7 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.File
+import java.net.InetAddress
 import java.io.IOException
 import java.math.BigInteger
 import java.nio.file.Files
@@ -68,6 +69,8 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
 private const val TIMEOUT_MS = 30_000L
+
+private val LOOPBACK: InetAddress = InetAddress.getByName("127.0.0.1")
 
 class MersalNodeTest {
     private val root: File = Files.createTempDirectory("mersal-node").toFile()
@@ -119,7 +122,9 @@ class MersalNodeTest {
     ) {
         val saveDir = File(root, "$name-save")
         val discovery = StubDiscovery()
-        val node = MersalNode(dataDir, saveDir, "test", name, discovery, scope, limits)
+        // Listen on 127.0.0.1, which every test dials: a wildcard listener on port P loses
+        // connections to 127.0.0.1:P to any other local process holding that address.
+        val node = MersalNode(dataDir, saveDir, "test", name, discovery, scope, limits, listenHost = LOOPBACK)
         val events = MutableStateFlow<List<NodeEvent>>(emptyList())
 
         init {
