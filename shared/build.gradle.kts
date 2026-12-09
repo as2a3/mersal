@@ -139,8 +139,6 @@ tasks.named<Test>("jvmTest") {
         System.getenv("MERSAL_INTEROP_HOLD_SECONDS")?.let { environment("MERSAL_INTEROP_HOLD_SECONDS", it) }
         outputs.upToDateWhen { false }
     }
-    // Both test tasks load the machine's network/keychain; running them concurrently made TLS tests flaky.
-    mustRunAfter(tasks.matching { it.name == "iosSimulatorArm64Test" })
 }
 
 dependencies {
