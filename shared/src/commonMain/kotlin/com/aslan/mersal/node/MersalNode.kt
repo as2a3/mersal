@@ -56,20 +56,6 @@ private const val MAX_NAME_LENGTH = 64
 @Serializable
 private data class Settings(val name: String? = null, val policy: ReceivePolicy = ReceivePolicy.ASK)
 
-/**
- * Storage a [NodeMode.SendOnly] node reads but never writes: a write is a bug and throws, and an
- * unreadable blob (e.g. one the app is replacing) reads as missing, i.e. empty or default.
- */
-private class ReadOnlyTextStorage(private val delegate: TextStorage) : TextStorage {
-    override fun read(): String? = try {
-        delegate.read()
-    } catch (e: Exception) {
-        null
-    }
-
-    override fun write(text: String) = throw IllegalStateException("State is read-only in send-only mode")
-}
-
 /** What [start] loads; immutable afterwards. */
 internal class NodeCore(val deviceId: String, val transport: SecureTransport, val trust: TrustStore) {
     val fingerprint: Fingerprint get() = transport.localFingerprint
@@ -124,7 +110,7 @@ class MersalNode(
     @Volatile
     private var listener: Listener? = null
 
-    private val settingsStorage = readable(platform.settingsStorage())
+    private val settingsStorage = readable(platform.settingsStorage(), "settings")
     private val settingsLock = Mutex()
     private val discoveryLock = Mutex()
     private val incoming = IncomingHandler(this)
@@ -178,7 +164,7 @@ class MersalNode(
         check(startCalled.compareAndSet(false, true)) { "MersalNode already started" }
         val started = withContext(Dispatchers.IO) {
             val identity = platform.loadIdentity()
-            val trust = TrustStore(readable(platform.trustStorage()))
+            val trust = TrustStore(readable(platform.trustStorage(), "trust"))
             loadSettings()
             val c = NodeCore(identity.deviceId, identity.transport, trust)
             if (!sendOnly) listener = c.transport.listen(0) { conn -> incoming.handle(c, conn) }
@@ -463,8 +449,16 @@ class MersalNode(
         settingsStorage.write(ProtocolJson.encodeToString(Settings(_localName.value, _policy.value)))
     }
 
-    /** [storage] as this node may use it: read-only in [NodeMode.SendOnly]. */
-    private fun readable(storage: TextStorage): TextStorage = if (sendOnly) ReadOnlyTextStorage(storage) else storage
+    /**
+     * [storage] as this node may use it: read-only in [NodeMode.SendOnly], where a read error is
+     * reported as [NodeEvent.Error] and the state ([what]) loads as empty or default.
+     */
+    private fun readable(storage: TextStorage, what: String): TextStorage =
+        if (!sendOnly) {
+            storage
+        } else {
+            ReadOnlyTextStorage(storage) { e -> emit(NodeEvent.Error("could not read saved $what: ${e.message ?: e}")) }
+        }
 
     private fun started(): NodeCore = core ?: error("MersalNode is not started")
 }

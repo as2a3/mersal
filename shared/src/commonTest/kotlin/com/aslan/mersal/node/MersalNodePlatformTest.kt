@@ -30,11 +30,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -71,12 +71,12 @@ class MersalNodePlatformTest {
         }
     }
 
-    /** Records every write, so tests can assert that nothing was persisted. */
-    private class RecordingStorage(initial: String? = null) : TextStorage {
+    /** Records every write, so tests can assert that nothing was persisted; [failRead] makes reads throw. */
+    private class RecordingStorage(initial: String? = null, private val failRead: Boolean = false) : TextStorage {
         private val inner = MemoryTextStorage().also { if (initial != null) it.write(initial) }
         val writes = mutableListOf<String>()
 
-        override fun read(): String? = inner.read()
+        override fun read(): String? = if (failRead) throw IllegalStateException("disk on fire") else inner.read()
 
         override fun write(text: String) {
             writes += text
@@ -87,10 +87,11 @@ class MersalNodePlatformTest {
     private inner class FakePlatform(
         trustJson: String? = null,
         settingsJson: String? = null,
+        failReads: Boolean = false,
         onConnect: (suspend (String, Int) -> SecureConnection)? = null,
     ) : NodePlatform {
-        val settings = RecordingStorage(settingsJson)
-        val trust = RecordingStorage(trustJson)
+        val settings = RecordingStorage(settingsJson, failReads)
+        val trust = RecordingStorage(trustJson, failReads)
         val transport = FakeTransport(onConnect)
 
         override suspend fun loadIdentity() = NodeIdentity("dev-1", transport)
@@ -126,6 +127,21 @@ class MersalNodePlatformTest {
         override val peerFingerprint: Fingerprint,
         override val peerDeviceId: String?,
     ) : SecureConnection, FrameChannel by ch
+
+    /**
+     * Every event [node] emits from now on. The collector subscribes before this returns and runs
+     * unconfined, i.e. in the emitting thread before the emit returns, so an event is recorded as
+     * soon as whatever emitted it (e.g. a persist job that stop() joins) is done.
+     */
+    private fun CoroutineScope.recordEvents(node: MersalNode): MutableStateFlow<List<NodeEvent>> {
+        val events = MutableStateFlow<List<NodeEvent>>(emptyList())
+        launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            node.events.collect { e -> events.update { it + e } }
+        }
+        return events
+    }
+
+    private fun MutableStateFlow<List<NodeEvent>>.errors() = value.filterIsInstance<NodeEvent.Error>()
 
     private fun trustJson(vararg peers: TrustedPeer) = ProtocolJson.encodeToString(peers.toList())
 
@@ -190,9 +206,10 @@ class MersalNodePlatformTest {
         try {
             val node = MersalNode(platform, "ios", "Phone", discovery, scope, mode = NodeMode.SendOnly)
             node.start()
-            val event = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { node.events.first() }
+            val events = scope.recordEvents(node)
             node.pair("peer-1")
-            assertTrue(event.await() is NodeEvent.Error)
+            assertEquals(1, events.value.size)
+            assertTrue(events.value.single() is NodeEvent.Error)
             assertEquals(0, platform.transport.connects, "never connects to pair")
             assertEquals(null, node.pairingPrompt.value)
             node.stop()
@@ -209,6 +226,7 @@ class MersalNodePlatformTest {
         val scope = CoroutineScope(SupervisorJob())
         try {
             val node = MersalNode(platform, "ios", "Phone", discovery, scope, mode = NodeMode.SendOnly)
+            val events = scope.recordEvents(node)
             node.start()
             // Reads state...
             assertEquals("Saved", node.localName.value)
@@ -218,7 +236,8 @@ class MersalNodePlatformTest {
             node.setName("Renamed")
             node.setPolicy(ReceivePolicy.ASK)
             node.unpair("peer-1")
-            node.stop()
+            node.stop() // Joins pending persist jobs: a write attempt would have reported an error by now.
+            assertEquals(emptyList(), events.errors(), "no write was attempted")
             assertEquals("Saved", node.localName.value)
             assertEquals(ReceivePolicy.ONLY_MY_DEVICES, node.policy.value)
             assertEquals(emptyList(), platform.settings.writes)
@@ -234,15 +253,47 @@ class MersalNodePlatformTest {
         val scope = CoroutineScope(SupervisorJob())
         try {
             val node = MersalNode(platform, "ios", "Phone", FakeDiscovery(), scope, mode = NodeMode.SendOnly)
+            val events = scope.recordEvents(node)
             node.start()
             assertEquals("Phone", node.localName.value)
             assertEquals(ReceivePolicy.ASK, node.policy.value)
             node.stop()
+            assertEquals(emptyList(), events.errors())
             assertEquals(emptyList(), platform.trust.writes)
             assertEquals(emptyList(), platform.settings.writes)
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun sendOnlyReportsUnreadableStateAndStartsEmpty() = runTest {
+        val platform = FakePlatform(failReads = true)
+        val scope = CoroutineScope(SupervisorJob())
+        try {
+            val node = MersalNode(platform, "ios", "Phone", FakeDiscovery(), scope, mode = NodeMode.SendOnly)
+            val events = scope.recordEvents(node)
+            node.start()
+            assertEquals("Phone", node.localName.value)
+            assertEquals(ReceivePolicy.ASK, node.policy.value)
+            assertEquals(
+                listOf("could not read saved trust: disk on fire", "could not read saved settings: disk on fire"),
+                events.errors().map { it.message },
+            )
+            node.stop()
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun readOnlyStorageWriteThrowsWithoutReachingTheDelegate() {
+        val inner = RecordingStorage("x")
+        val storage = ReadOnlyTextStorage(inner) { error("unexpected read error") }
+        assertEquals("x", storage.read())
+        assertFailsWith<IllegalStateException> { storage.write("y") }
+        assertEquals(emptyList(), inner.writes)
+        assertEquals("x", inner.read())
     }
 
     @Test
@@ -271,13 +322,18 @@ class MersalNodePlatformTest {
             node.start()
             assertEquals(listOf(NearbyDevice("peer-1", "Laptop", "desktop", paired = true)), node.nearby.first { it.isNotEmpty() })
 
-            val event = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { node.events.first() }
+            val events = scope.recordEvents(node)
+            // Unpairing does nothing in send-only mode: the peer stays trusted and can be sent to.
+            node.unpair("peer-1")
+            node.setName("Renamed")
+            node.setPolicy(ReceivePolicy.ONLY_MY_DEVICES)
             node.send("peer-1", listOf(OutgoingItem.Text("hello")))
-            assertEquals(NodeEvent.Sent("Laptop", 1), event.await())
+            events.first { list -> list.any { it is NodeEvent.Sent || it is NodeEvent.Error } }
             val result = received.await()
             assertTrue(result is TransferResult.Received)
             assertEquals(listOf<ReceivedItem>(ReceivedItem.Text("hello")), result.items)
             node.stop()
+            assertEquals(listOf<NodeEvent>(NodeEvent.Sent("Laptop", 1)), events.value)
             assertEquals(emptyList(), platform.trust.writes, "a send writes nothing")
             assertEquals(emptyList(), platform.settings.writes)
         } finally {
