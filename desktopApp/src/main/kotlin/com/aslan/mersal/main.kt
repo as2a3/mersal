@@ -94,9 +94,12 @@ fun main() {
     } catch (e: Exception) {
         e.message ?: e::class.simpleName ?: "unknown error"
     }
+    val iconImage = appIconImage()
+    iconImage?.let(::showInTaskbar)
+    val icon = iconImage?.asPainter()
     application {
         if (startError != null) {
-            Window(onCloseRequest = ::exitApplication, title = "Mersal") {
+            Window(onCloseRequest = ::exitApplication, title = "Mersal", icon = icon) {
                 MersalTheme {
                     Box(
                         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
@@ -113,6 +116,7 @@ fun main() {
                     exitApplication()
                 },
                 title = "Mersal",
+                icon = icon,
             ) {
                 App(vm, desktopPicker)
             }
