@@ -30,6 +30,40 @@ Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
 - Desktop tests: `./gradlew :shared:jvmTest`
 - iOS tests: `./gradlew :shared:iosSimulatorArm64Test`
 
+### Manual interop check: iOS simulator ⇄ desktop
+
+Run both apps on the same Mac. The simulator shares the Mac's network, so Bonjour works between them.
+
+1. Build and start the iOS app:
+   `xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -sdk iphonesimulator -destination 'platform=iOS Simulator,name=iPhone 17e' build`,
+   then `xcrun simctl boot "iPhone 17e"`, `xcrun simctl install booted <DerivedData>/Build/Products/Debug-iphonesimulator/Mersal.app`
+   and `xcrun simctl launch booted com.aslan.mersal.Mersal` (or just run the `iosApp` scheme from Xcode).
+   Allow local network access if asked.
+2. Start the desktop app: `./gradlew :desktopApp:run`.
+3. Discovery:
+   - [ ] Each app lists the other under "Nearby" within a few seconds, with the right name and platform.
+   - [ ] Renaming one device in Settings updates its name on the other.
+   - [ ] Sending the iOS app to the background (Home) removes it from the desktop list; bringing it back re-adds it.
+4. Pairing:
+   - [ ] Tap "Pair" on one side. Both sides show the same 4-digit code; confirm "Match" on both, and both show the
+     other as paired.
+   - [ ] "Cancel" on either side leaves both unpaired.
+5. Transfers, in both directions (iOS → desktop and desktop → iOS):
+   - [ ] Send several files (on iOS through the document picker). The receiver asks first (policy "ask me"), the
+     files arrive intact (compare sizes or `shasum`), and nothing `.part` is left behind.
+     iOS saves to `Documents/Mersal` (visible in the Files app under "On My iPhone › Mersal"; "Show in Files" opens
+     it); desktop saves to `~/Downloads/Mersal`.
+   - [ ] Send a text and a link. Text can be copied; the link opens in the browser.
+   - [ ] A file with a name that already exists on the receiver is saved as "name (1).ext", never overwritten.
+6. Re-pair warning:
+   - [ ] Quit the desktop app and give it a new certificate for the same device id: note the id (the CN of
+     `~/.mersal/identity.p12`, `keytool -list -v -keystore ~/.mersal/identity.p12 -storepass mersal-identity-v1`),
+     move the file away, and run
+     `keytool -genkeypair -alias mersal -dname "CN=<id>" -keyalg EC -groupname secp256r1 -sigalg SHA256withECDSA -validity 7300 -storetype PKCS12 -keystore ~/.mersal/identity.p12 -storepass mersal-identity-v1`.
+   - [ ] Restart the desktop app. Sending from iOS fails with "fingerprint mismatch"; pairing again shows
+     "This will replace your existing pairing with …" on the iOS side, and after "Match" transfers work again.
+   - [ ] Restore the original `identity.p12` afterwards (and re-pair).
+
 ---
 
 Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html),
