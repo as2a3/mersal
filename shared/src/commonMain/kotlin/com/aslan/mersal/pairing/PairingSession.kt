@@ -1,7 +1,6 @@
 package com.aslan.mersal.pairing
 
 import com.aslan.mersal.platform.secureRandomBytes
-import com.aslan.mersal.protocol.ErrorMsg
 import com.aslan.mersal.protocol.Fingerprint
 import com.aslan.mersal.protocol.Frame
 import com.aslan.mersal.protocol.FrameChannel
@@ -9,9 +8,13 @@ import com.aslan.mersal.protocol.FrameType
 import com.aslan.mersal.protocol.Hello
 import com.aslan.mersal.protocol.Intent
 import com.aslan.mersal.protocol.PairConfirm
-import com.aslan.mersal.protocol.ProtocolException
-import com.aslan.mersal.protocol.decode
+import com.aslan.mersal.protocol.SessionAbort
+import com.aslan.mersal.protocol.decodeOrAbort
+import com.aslan.mersal.protocol.guarded
 import com.aslan.mersal.protocol.jsonFrame
+import com.aslan.mersal.protocol.receiveOrAbort
+import com.aslan.mersal.protocol.sendOrAbort
+import com.aslan.mersal.protocol.trySend
 import com.aslan.mersal.trust.TrustedPeer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -58,7 +61,7 @@ object PairingSession {
     ): PairingResult = guarded(ch) {
         ch.sendOrAbort(helloFrame(local, nonce))
         val frame = ch.receiveOrAbort()
-        if (frame.type != FrameType.HELLO) throw PairingAbort("protocol", notifyPeer = true)
+        if (frame.type != FrameType.HELLO) throw SessionAbort("protocol", notifyPeer = true)
         val serverHello = frame.decodeOrAbort<Hello>()
         val serverNonce = validatePairHello(serverHello)
         val code = PairingCode.derive(localFp, peerFp, nonce, serverNonce)
@@ -104,8 +107,8 @@ object PairingSession {
         // null = peer accepted; otherwise the reason the session failed.
         val peerAnswer = async {
             try {
-                if (readPeerConfirm(ch)) null else PairingAbort("peer_rejected")
-            } catch (e: PairingAbort) {
+                if (readPeerConfirm(ch)) null else SessionAbort("peer_rejected")
+            } catch (e: SessionAbort) {
                 e
             }
         }
@@ -140,7 +143,7 @@ object PairingSession {
         }
         try {
             ch.sendOrAbort(jsonFrame(FrameType.PAIR_CONFIRM, PairConfirm(true)))
-        } catch (e: PairingAbort) {
+        } catch (e: SessionAbort) {
             peerAnswer.cancel()
             throw e
         }
@@ -150,21 +153,21 @@ object PairingSession {
 
     private suspend fun readPeerConfirm(ch: FrameChannel): Boolean {
         val frame = ch.receiveOrAbort()
-        if (frame.type != FrameType.PAIR_CONFIRM) throw PairingAbort("protocol", notifyPeer = true)
+        if (frame.type != FrameType.PAIR_CONFIRM) throw SessionAbort("protocol", notifyPeer = true)
         return frame.decodeOrAbort<PairConfirm>().accepted
     }
 
     /** Returns the decoded 32-byte nonce, or aborts with "version"/"protocol". */
     private fun validatePairHello(hello: Hello): ByteArray {
-        if (hello.protocolVersion != PROTOCOL_VERSION) throw PairingAbort("version", notifyPeer = true)
-        if (hello.intent != Intent.pair) throw PairingAbort("protocol", notifyPeer = true)
-        val text = hello.nonce ?: throw PairingAbort("protocol", notifyPeer = true)
+        if (hello.protocolVersion != PROTOCOL_VERSION) throw SessionAbort("version", notifyPeer = true)
+        if (hello.intent != Intent.pair) throw SessionAbort("protocol", notifyPeer = true)
+        val text = hello.nonce ?: throw SessionAbort("protocol", notifyPeer = true)
         val bytes = try {
             Base64.Default.decode(text)
         } catch (e: IllegalArgumentException) {
-            throw PairingAbort("protocol", notifyPeer = true)
+            throw SessionAbort("protocol", notifyPeer = true)
         }
-        if (bytes.size != NONCE_SIZE) throw PairingAbort("protocol", notifyPeer = true)
+        if (bytes.size != NONCE_SIZE) throw SessionAbort("protocol", notifyPeer = true)
         return bytes
     }
 
@@ -181,72 +184,10 @@ object PairingSession {
     )
 
     private suspend fun guarded(ch: FrameChannel, block: suspend () -> PairingResult): PairingResult =
-        try {
-            block()
-        } catch (e: PairingAbort) {
-            if (e.notifyPeer) {
-                ch.trySend(jsonFrame(FrameType.ERROR, ErrorMsg(e.reason, errorMessage(e.reason))))
-            }
-            PairingResult.Failed(e.reason)
-        }
+        ch.guarded(PairingResult::Failed, this::errorMessage, block)
 
     private fun errorMessage(reason: String): String = when (reason) {
         "version" -> "Unsupported protocol version; expected $PROTOCOL_VERSION"
         else -> "Unexpected or malformed pairing message"
-    }
-}
-
-/** Internal control flow: ends the session with [reason]; sends ERROR{reason} first if [notifyPeer]. */
-private class PairingAbort(val reason: String, val notifyPeer: Boolean = false) : Exception(reason)
-
-private inline fun <reified T> Frame.decodeOrAbort(): T =
-    try {
-        decode<T>()
-    } catch (e: ProtocolException) {
-        throw PairingAbort("protocol", notifyPeer = true)
-    }
-
-/**
- * Runs channel I/O, mapping a malformed frame (ProtocolException) to "protocol" and other
- * transport failures to "disconnected". A CancellationException is
- * only treated as a transport failure while this coroutine is still active (an in-memory
- * channel cancelled by the peer's close() throws one); real cancellation is rethrown.
- */
-private suspend inline fun <T> io(block: () -> T): T =
-    try {
-        block()
-    } catch (e: CancellationException) {
-        currentCoroutineContext().ensureActive()
-        throw PairingAbort("disconnected")
-    } catch (e: PairingAbort) {
-        throw e
-    } catch (e: ProtocolException) {
-        throw PairingAbort("protocol", notifyPeer = true)
-    } catch (e: Exception) {
-        throw PairingAbort("disconnected")
-    }
-
-private suspend fun FrameChannel.sendOrAbort(frame: Frame) = io { send(frame) }
-
-/** Next frame; aborts with "disconnected" on EOF/I-O failure, or the peer's ERROR code. */
-private suspend fun FrameChannel.receiveOrAbort(): Frame {
-    val frame = io { receive() } ?: throw PairingAbort("disconnected")
-    if (frame.type == FrameType.ERROR) {
-        val code = try {
-            frame.decode<ErrorMsg>().code
-        } catch (e: ProtocolException) {
-            null
-        }
-        throw PairingAbort(if (code == "version") "version" else "protocol")
-    }
-    return frame
-}
-
-/** Best-effort send; swallows transport failures but not cancellation of this coroutine. */
-private suspend fun FrameChannel.trySend(frame: Frame) {
-    try {
-        sendOrAbort(frame)
-    } catch (e: PairingAbort) {
-        // Peer already gone; nothing more to tell it.
     }
 }
