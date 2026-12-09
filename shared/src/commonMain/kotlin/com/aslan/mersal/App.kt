@@ -2,7 +2,6 @@ package com.aslan.mersal
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -20,6 +19,7 @@ import com.aslan.mersal.ui.IncomingDialog
 import com.aslan.mersal.ui.MersalViewModel
 import com.aslan.mersal.ui.PairingDialog
 import com.aslan.mersal.ui.SettingsScreen
+import com.aslan.mersal.ui.theme.MersalTheme
 
 @Composable
 fun App(
@@ -51,7 +51,7 @@ fun App(
         }
     }
 
-    MaterialTheme {
+    MersalTheme {
         Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
             Box(Modifier.padding(inner)) {
                 if (settings) {
