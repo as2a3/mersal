@@ -39,8 +39,7 @@ class IosNodePlatformTest {
             runBlocking {
                 withTimeout(60_000) {
                     val identity = platform.loadIdentity()
-                    val accepted = Channel<String?>(Channel.UNLIMITED)
-                    val listener = identity.transport.listen(0) { accepted.send(it.peerDeviceId) }
+                    val listener = identity.transport.listen(0) {}
                     val discovery = platform.discovery()
                     val id = "healtest-$run"
                     discovery.start(Advert(id, "Heal", "ios", listener.port))
@@ -55,10 +54,6 @@ class IosNodePlatformTest {
                         assertFalse(healed.failed.value)
                         assertEquals(healed.port, listener.port, "the node's listener reports the new port")
                         until { discovery.advertisingOn?.takeIf { it === healed } }
-
-                        // A new connection is served by the healed listener, with the original handler.
-                        identity.transport.connect("127.0.0.1", listener.port).close()
-                        assertEquals(identity.deviceId, accepted.receive())
 
                         // The advert moved with it: a browser finds it at the new listener's port.
                         val seen = withTimeoutOrNull(10_000) {
@@ -81,6 +76,41 @@ class IosNodePlatformTest {
             NSFileManager.defaultManager.removeItemAtPath(root, null)
         }
     }
+
+    /**
+     * The dial half of healing, split from [listenerHealsAfterTheSystemKillsIt] because it dials
+     * 127.0.0.1 and so must listen there: a wildcard listener on P loses dials to 127.0.0.1:P to any
+     * other local process holding that address. (The advert half must keep listening on all
+     * interfaces: a loopback-only listener's advert is not seen by the browser.)
+     */
+    @Test
+    fun healedListenerServesNewConnectionsWithTheOriginalHandler() =
+        withKeychainStores("healedListenerServesNewConnectionsWithTheOriginalHandler") { stores ->
+            val root = newTempDir("mersal-heal-dial")
+            val platform = IosNodePlatform("$root/data", "$root/save", stores[0], ConnectionLimits(), listenHost = "127.0.0.1")
+            try {
+                runBlocking {
+                    withTimeout(60_000) {
+                        val identity = platform.loadIdentity()
+                        val accepted = Channel<String?>(Channel.UNLIMITED)
+                        val listener = identity.transport.listen(0) { accepted.send(it.peerDeviceId) }
+                        try {
+                            val old = platform.currentListener!!
+                            old.simulateSystemCancel()
+                            val healed = until { platform.currentListener?.takeIf { it !== old } }
+                            assertEquals(healed.port, listener.port, "the node's listener reports the new port")
+
+                            identity.transport.connect("127.0.0.1", listener.port).close()
+                            assertEquals(identity.deviceId, accepted.receive())
+                        } finally {
+                            listener.close()
+                        }
+                    }
+                }
+            } finally {
+                NSFileManager.defaultManager.removeItemAtPath(root, null)
+            }
+        }
 
     private suspend fun <T : Any> until(pick: () -> T?): T {
         while (true) {
