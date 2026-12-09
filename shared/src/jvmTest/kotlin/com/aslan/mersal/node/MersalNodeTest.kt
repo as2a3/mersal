@@ -198,9 +198,17 @@ class MersalNodeTest {
 
         val bytes = secureRandomBytes(100 * 1024)
         val file = File(root, "photo.bin").apply { writeBytes(bytes) }
+        val progress = MutableStateFlow<List<SendProgress>>(emptyList())
+        val watcher = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            a.node.activeSends.collect { list -> progress.update { it + list } }
+        }
         a.node.send(b.node.deviceId, listOf(outgoingFile(file), OutgoingItem.Text("hello")))
 
         assertEquals(NodeEvent.Sent("B", 2), a.awaitEvent<NodeEvent.Sent>())
+        a.node.activeSends.awaitTrue { it.isEmpty() }
+        watcher.cancel()
+        assertTrue(progress.value.isNotEmpty(), "the send was listed while running")
+        assertTrue(progress.value.all { it.deviceId == b.node.deviceId && it.peerName == "B" && it.totalBytes == 100L * 1024 })
         val received = b.events.awaitValue { list -> list.filterIsInstance<NodeEvent.Received>().takeIf { it.size == 2 } }
         assertTrue(received.all { it.from == "A" })
         val saved = assertIs<ReceivedItem.File>(received[0].item)

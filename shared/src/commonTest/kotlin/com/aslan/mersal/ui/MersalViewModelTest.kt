@@ -5,6 +5,7 @@ import com.aslan.mersal.node.NearbyDevice
 import com.aslan.mersal.node.NodeController
 import com.aslan.mersal.node.NodeEvent
 import com.aslan.mersal.node.PairingPrompt
+import com.aslan.mersal.node.SendProgress
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.transfer.OutgoingItem
 import com.aslan.mersal.transfer.ReceivePolicy
@@ -29,6 +30,7 @@ private class FakeController : NodeController {
     override val incomingPrompt: StateFlow<IncomingPrompt?> = MutableStateFlow(null)
     override val events = MutableSharedFlow<NodeEvent>(extraBufferCapacity = 100)
     override val policy: StateFlow<ReceivePolicy> = MutableStateFlow(ReceivePolicy.ASK)
+    override val activeSends = MutableStateFlow<List<SendProgress>>(emptyList())
     val sent = mutableListOf<Pair<String, List<OutgoingItem>>>()
 
     override fun pair(deviceId: String) = Unit
@@ -41,7 +43,8 @@ private class FakeController : NodeController {
 private class RecordingActions : PlatformActions {
     val copied = mutableListOf<String>()
     val links = mutableListOf<String>()
-    override fun copyToClipboard(text: String) { copied += text }
+    var failCopy = false
+    override fun copyToClipboard(text: String) { if (failCopy) error("clipboard unavailable"); copied += text }
     var failOpen = false
     override fun openLink(url: String) { if (failOpen) error("nope"); links += url }
     override val revealFileLabel = "Show"
@@ -132,6 +135,51 @@ class MersalViewModelTest {
         vm.dismissMessage()
         vm.openLink("https://example.com")
         assertEquals(listOf("https://example.com"), a.links)
+    }
+
+    @Test
+    fun clipboardFailureIsReportedAndLaterEventsStillHandled() = runTest(UnconfinedTestDispatcher()) {
+        val (c, a, vm) = setup()
+        a.failCopy = true
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("hi")))
+        assertTrue(vm.messages.value!!.contains("clipboard unavailable"), vm.messages.value)
+        assertEquals(listOf<ReceivedItem>(ReceivedItem.Text("hi")), vm.received.value)
+
+        a.failCopy = false
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("again")))
+        c.events.emit(NodeEvent.Error("later"))
+        assertEquals(listOf("again"), a.copied)
+        assertEquals(2, vm.received.value.size)
+        assertEquals("later", vm.messages.value)
+    }
+
+    @Test
+    fun sentAndPairedShowInfoSeparateFromErrors() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        c.events.emit(NodeEvent.Sent("Laptop", 2))
+        assertEquals("Sent 2 items to Laptop", vm.info.value)
+        c.events.emit(NodeEvent.Sent("Laptop", 1))
+        assertEquals("Sent 1 item to Laptop", vm.info.value)
+        c.events.emit(NodeEvent.Paired("Phone"))
+        assertEquals("Paired with Phone", vm.info.value)
+        assertNull(vm.messages.value)
+        vm.dismissInfo()
+        assertNull(vm.info.value)
+    }
+
+    @Test
+    fun activeSendsShowProgress() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        assertEquals(emptyList(), vm.sendStatus.value)
+        c.activeSends.value = listOf(SendProgress("t1", "d1", "Laptop", 0, 200))
+        assertEquals(listOf("Sending to Laptop\u2026 0%"), vm.sendStatus.value)
+        c.activeSends.value = listOf(
+            SendProgress("t1", "d1", "Laptop", 50, 200),
+            SendProgress("t2", "d2", "Phone", 0, 0),
+        )
+        assertEquals(listOf("Sending to Laptop\u2026 25%", "Sending to Phone\u2026"), vm.sendStatus.value)
+        c.activeSends.value = emptyList()
+        assertEquals(emptyList(), vm.sendStatus.value)
     }
 
     @Test

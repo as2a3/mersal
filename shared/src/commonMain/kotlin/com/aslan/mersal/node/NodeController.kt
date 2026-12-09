@@ -33,6 +33,18 @@ data class IncomingPrompt(
     val respond: (Boolean) -> Unit,
 )
 
+/**
+ * An outgoing transfer in progress. [sentBytes] of [totalBytes] file bytes are sent; [totalBytes] is
+ * 0 when only text or links are sent.
+ */
+data class SendProgress(
+    val transferId: String,
+    val deviceId: String,
+    val peerName: String,
+    val sentBytes: Long,
+    val totalBytes: Long,
+)
+
 sealed interface NodeEvent {
     data class Received(val from: String, val item: ReceivedItem) : NodeEvent
 
@@ -55,6 +67,9 @@ interface NodeController {
     val incomingPrompt: StateFlow<IncomingPrompt?>
     val events: SharedFlow<NodeEvent>
     val policy: StateFlow<ReceivePolicy>
+
+    /** Outgoing transfers currently running, oldest first. */
+    val activeSends: StateFlow<List<SendProgress>>
 
     fun pair(deviceId: String)
 

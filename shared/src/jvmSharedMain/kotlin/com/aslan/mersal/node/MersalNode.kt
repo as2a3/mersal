@@ -123,6 +123,8 @@ class MersalNode(
     override val pairingPrompt: StateFlow<PairingPrompt?> = pairingSlot.asStateFlow()
     override val incomingPrompt: StateFlow<IncomingPrompt?> = incomingSlot.asStateFlow()
     override val events: SharedFlow<NodeEvent> = _events.asSharedFlow()
+    private val _activeSends = MutableStateFlow<List<SendProgress>>(emptyList())
+    override val activeSends: StateFlow<List<SendProgress>> = _activeSends.asStateFlow()
 
     /** Visible devices (discovered plus manual; a manual entry wins), excluding this one. */
     override val nearby: StateFlow<List<NearbyDevice>> =
@@ -297,7 +299,17 @@ class MersalNode(
             }
             val peerName = trustedName(core, deviceId, conn.peerFingerprint) ?: capDeviceName(endpoint.advert.name)
             val transferId = UUID.randomUUID().toString()
-            when (val result = TransferSession.send(conn, localInfo(core), items, transferId)) {
+            val totalBytes = items.sumOf { (it as? OutgoingItem.File)?.size ?: 0L }
+            fun progress(sent: Long) = SendProgress(transferId, deviceId, peerName, sent, totalBytes)
+            _activeSends.update { it + progress(0) }
+            val result = try {
+                TransferSession.send(conn, localInfo(core), items, transferId) { sent, _ ->
+                    _activeSends.update { list -> list.map { if (it.transferId == transferId) progress(sent) else it } }
+                }
+            } finally {
+                _activeSends.update { list -> list.filterNot { it.transferId == transferId } }
+            }
+            when (result) {
                 is TransferResult.Sent -> emit(NodeEvent.Sent(peerName, result.count))
                 is TransferResult.Rejected -> emit(NodeEvent.Error("rejected: ${result.reason}"))
                 is TransferResult.Failed -> emit(NodeEvent.Error("transfer failed: ${result.reason}"))

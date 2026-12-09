@@ -33,6 +33,7 @@ fun HomeScreen(vm: MersalViewModel, picker: FilePicker, onOpenSettings: () -> Un
     val policy by c.policy.collectAsState()
     val nearby by c.nearby.collectAsState()
     val received by vm.received.collectAsState()
+    val sending by vm.sendStatus.collectAsState()
     var textTarget by remember { mutableStateOf<NearbyDevice?>(null) }
 
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -46,6 +47,7 @@ fun HomeScreen(vm: MersalViewModel, picker: FilePicker, onOpenSettings: () -> Un
             }
             TextButton(onClick = onOpenSettings) { Text("Settings") }
         }
+        sending.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
         Text("Nearby", style = MaterialTheme.typography.titleMedium)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (nearby.isEmpty()) item { Text("No devices found yet") }

@@ -15,6 +15,7 @@ import com.aslan.mersal.node.NearbyDevice
 import com.aslan.mersal.node.NodeController
 import com.aslan.mersal.node.NodeEvent
 import com.aslan.mersal.node.PairingPrompt
+import com.aslan.mersal.node.SendProgress
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.transfer.OutgoingItem
@@ -87,6 +88,7 @@ private object PreviewController : NodeController {
     override val incomingPrompt: StateFlow<IncomingPrompt?> = MutableStateFlow(null)
     override val events: SharedFlow<NodeEvent> = MutableSharedFlow()
     override val policy: StateFlow<ReceivePolicy> = MutableStateFlow(ReceivePolicy.ASK)
+    override val activeSends: StateFlow<List<SendProgress>> = MutableStateFlow(emptyList())
 
     override fun pair(deviceId: String) = Unit
     override fun send(deviceId: String, items: List<OutgoingItem>) = Unit

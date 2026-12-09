@@ -31,6 +31,7 @@ fun App(
     var settings by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val message by vm.messages.collectAsState()
+    val info by vm.info.collectAsState()
     val pairing by controller.pairingPrompt.collectAsState()
     val incoming by controller.incomingPrompt.collectAsState()
 
@@ -40,6 +41,13 @@ fun App(
         message?.let {
             snackbar.showSnackbar(it)
             vm.dismissMessage()
+        }
+    }
+
+    LaunchedEffect(info) {
+        info?.let {
+            snackbar.showSnackbar(it)
+            vm.dismissInfo()
         }
     }
 
