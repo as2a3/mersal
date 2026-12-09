@@ -112,6 +112,7 @@ class MersalNodeTest {
         override suspend fun stop() {
             delay(stopDelayMs)
             advert = null
+            peers.value = emptyList() // Like every real Discovery: stopping forgets what it found.
         }
     }
 
@@ -238,6 +239,27 @@ class MersalNodeTest {
         assertEquals("Bee", b2.discovery.advert?.name)
         b2.node.addManualPeer(a.endpoint())
         b2.node.nearby.awaitTrue { list -> list.any { it.deviceId == a.node.deviceId && it.paired } }
+    }
+
+    /**
+     * Android pauses discovery while the app is in the background, which a system file picker
+     * causes; the pick then sends at once, before discovery has found the peer again.
+     */
+    @Test
+    fun sendRightAfterADiscoveryPauseReachesAPeerSeenBefore() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        a.discovery.peers.value = listOf(b.endpoint()) // A found B by discovery (not a manual peer).
+        b.node.addManualPeer(a.endpoint())
+        val answers = listOf(a.autoAnswerPairing(true), b.autoAnswerPairing(true))
+        a.node.pair(b.node.deviceId)
+        a.awaitEvent<NodeEvent.Paired> { it.name == b.name }
+        answers.forEach { it.cancel() }
+
+        a.node.setDiscoveryActive(false) // The file picker covers the app...
+        a.node.setDiscoveryActive(true) // ...and returns before B is rediscovered.
+        a.node.send(b.node.deviceId, listOf(OutgoingItem.Text("after the picker")))
+        a.awaitEvent<NodeEvent.Sent>()
     }
 
     @Test

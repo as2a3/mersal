@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -148,6 +149,17 @@ class MersalNode(
                 NearbyDevice(id, peer.advert.name, peer.advert.platform, trustedPeers.any { it.deviceId == id })
             }
         }.stateIn(this.scope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * The last address discovery reported for each device, kept when discovery stops (which clears
+     * [Discovery.peers]). Android pauses discovery whenever the app is covered, e.g. by the system
+     * file picker, and the pick sends straight away, before the peer is rediscovered. A stale address
+     * just fails to connect; the paired certificate is still checked.
+     */
+    private val lastSeen: StateFlow<Map<String, PeerEndpoint>> =
+        discovery.peers
+            .runningFold(emptyMap<String, PeerEndpoint>()) { seen, peers -> seen + peers.associateBy { it.advert.deviceId } }
+            .stateIn(this.scope, SharingStarted.Eagerly, emptyMap())
 
     /** This device's id. Only valid after [start]. */
     val deviceId: String get() = started().deviceId
@@ -387,6 +399,7 @@ class MersalNode(
     private fun endpoint(deviceId: String): PeerEndpoint? =
         manualPeers.value.firstOrNull { it.advert.deviceId == deviceId }
             ?: discovery.peers.value.firstOrNull { it.advert.deviceId == deviceId }
+            ?: lastSeen.value[deviceId]
 
     /** Runs [block] in the node scope, reporting unexpected failures as [NodeEvent.Error]. */
     private fun launchAction(block: suspend (NodeCore) -> Unit) {
