@@ -56,6 +56,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -69,6 +70,17 @@ class IosTlsTransportTest {
             runBlocking { withTimeout(30_000) { block(ids) } }
         }
 
+    /**
+     * Server side of every test here: bound to 127.0.0.1, which the clients dial. A wildcard
+     * listener let connections to 127.0.0.1:P reach any other process on this Mac that held
+     * 127.0.0.1:P (the simulator shares the host's network stack), failing the handshake.
+     */
+    private fun loopbackServer(
+        identity: IosIdentity,
+        limits: ConnectionLimits = ConnectionLimits(),
+        drainBackstop: Duration = DEFAULT_DRAIN_BACKSTOP,
+    ) = IosTlsTransport(identity, limits, tls_protocol_version_TLSv13, drainBackstop, listenHost = "127.0.0.1")
+
     private fun hello(deviceId: String) =
         jsonFrame(FrameType.HELLO, Hello(deviceId = deviceId, deviceName = "B", platform = "ios", intent = Intent.pair))
 
@@ -78,7 +90,7 @@ class IosTlsTransportTest {
         val serverPeerId = CompletableDeferred<String?>()
         val serverSawAddress = CompletableDeferred<String?>()
         val serverReceived = CompletableDeferred<Frame?>()
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             serverPeer.complete(conn.peerFingerprint)
             serverPeerId.complete(conn.peerDeviceId)
             serverSawAddress.complete(conn.remoteAddress)
@@ -107,7 +119,7 @@ class IosTlsTransportTest {
     @Test
     fun peerFingerprintComesFromHandshake() = tlsTest("peerFingerprintComesFromHandshake", count = 3) { (server, b, c) ->
         val seen = Channel<Pair<Fingerprint, String?>>(Channel.UNLIMITED)
-        IosTlsTransport(server).listen { conn ->
+        loopbackServer(server).listen { conn ->
             seen.send(conn.peerFingerprint to conn.peerDeviceId)
             conn.receive()
         }.use { listener ->
@@ -124,7 +136,7 @@ class IosTlsTransportTest {
     @Test
     fun negotiatesTls13() = tlsTest("negotiatesTls13") { (a, b) ->
         val serverVersion = CompletableDeferred<UShort>()
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             serverVersion.complete((conn as NwFrameChannel).negotiatedTlsVersion)
         }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
@@ -138,7 +150,7 @@ class IosTlsTransportTest {
     fun largeFramesArriveIntact() = tlsTest("largeFramesArriveIntact") { (a, b) ->
         val big = Frame(FrameType.CHUNK, ByteArray(MAX_PAYLOAD) { (it * 31 + 7).toByte() })
         val empty = Frame(FrameType.DONE, ByteArray(0))
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             repeat(3) { conn.send(conn.receive()!!) }
         }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
@@ -153,7 +165,7 @@ class IosTlsTransportTest {
     @Test
     fun serverSeesEofWhenClientCloses() = tlsTest("serverSeesEofWhenClientCloses") { (a, b) ->
         val received = CompletableDeferred<Frame?>()
-        IosTlsTransport(a).listen { conn -> received.complete(conn.receive()) }.use { listener ->
+        loopbackServer(a).listen { conn -> received.complete(conn.receive()) }.use { listener ->
             val client = IosTlsTransport(b).connect("127.0.0.1", listener.port)
             client.close()
             client.close() // idempotent
@@ -171,7 +183,7 @@ class IosTlsTransportTest {
         // Client closes; the server's pending receive returns null.
         val serverWaiting = CompletableDeferred<Unit>()
         val serverResult = CompletableDeferred<Pair<Frame?, TimeSource.Monotonic.ValueTimeMark>>()
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             serverWaiting.complete(Unit)
             val frame = conn.receive()
             serverResult.complete(frame to TimeSource.Monotonic.markNow())
@@ -189,7 +201,7 @@ class IosTlsTransportTest {
         // Server handler returns; the client's pending receive returns null.
         val release = CompletableDeferred<Unit>()
         val handlerReturned = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
-        IosTlsTransport(a).listen {
+        loopbackServer(a).listen {
             release.await()
             handlerReturned.complete(TimeSource.Monotonic.markNow())
         }.use { listener ->
@@ -213,7 +225,7 @@ class IosTlsTransportTest {
     @Test
     fun abortingReceiverStopsStreamingSender() = tlsTest("abortingReceiverStopsStreamingSender") { (a, b) ->
         val handlerReturned = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             conn.receive()
             conn.send(Frame(FrameType.ERROR, "integrity".encodeToByteArray()))
             handlerReturned.complete(TimeSource.Monotonic.markNow())
@@ -246,7 +258,7 @@ class IosTlsTransportTest {
     fun slowReaderGetsLargeTailBeforeClose() = tlsTest("slowReaderGetsLargeTailBeforeClose") { (a, b) ->
         val chunks = List(16) { i -> Frame(FrameType.CHUNK, ByteArray(MAX_PAYLOAD) { (i * 7 + it).toByte() }) }
         val done = Frame(FrameType.DONE, ByteArray(0))
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             chunks.forEach { conn.send(it) }
             conn.send(done)
         }.use { listener ->
@@ -262,7 +274,7 @@ class IosTlsTransportTest {
     @Test
     fun lastFrameBeforeCloseIsDelivered() = tlsTest("lastFrameBeforeCloseIsDelivered") { (a, b) ->
         val reject = Frame(FrameType.REJECT, ByteArray(MAX_PAYLOAD) { 7 })
-        IosTlsTransport(a).listen { conn -> conn.send(reject) }.use { listener ->
+        loopbackServer(a).listen { conn -> conn.send(reject) }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
                 assertEquals(reject, client.receive())
             }
@@ -277,7 +289,7 @@ class IosTlsTransportTest {
     fun drainBackstopEndsPeerThatNeverCloses() = tlsTest("drainBackstopEndsPeerThatNeverCloses") { (a, b) ->
         val reject = Frame(FrameType.REJECT, ByteArray(16) { 7 })
         val handlerReturned = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
-        val server = IosTlsTransport(a, ConnectionLimits(), tls_protocol_version_TLSv13, drainBackstop = 1.seconds)
+        val server = loopbackServer(a, drainBackstop = 1.seconds)
         server.listen { conn ->
             conn.send(reject)
             handlerReturned.complete(TimeSource.Monotonic.markNow())
@@ -294,7 +306,7 @@ class IosTlsTransportTest {
     @Test
     fun truncatedFrameThrowsProtocolException() = tlsTest("truncatedFrameThrowsProtocolException") { (a, b) ->
         val outcome = CompletableDeferred<Result<Frame?>>()
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             conn.send(hello("a"))
             outcome.complete(runCatching { conn.receive() })
         }.use { listener ->
@@ -313,7 +325,7 @@ class IosTlsTransportTest {
     @Test
     fun handshakeFailureDoesNotKillListener() = tlsTest("handshakeFailureDoesNotKillListener") { (a, b) ->
         val served = CompletableDeferred<Fingerprint>()
-        IosTlsTransport(a).listen { conn -> served.complete(conn.peerFingerprint) }.use { listener ->
+        loopbackServer(a).listen { conn -> served.complete(conn.peerFingerprint) }.use { listener ->
             // A plain-TCP client speaking garbage: the server must drop it, not hang.
             assertTrue(plainTcpGarbageIsDropped(listener.port), "server must close a non-TLS peer")
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
@@ -327,7 +339,7 @@ class IosTlsTransportTest {
     @Test
     fun clientWithoutIdentityIsRejected() = tlsTest("clientWithoutIdentityIsRejected", count = 1) { (a) ->
         val served = Channel<Unit>(Channel.UNLIMITED)
-        IosTlsTransport(a).listen { served.send(Unit) }.use { listener ->
+        loopbackServer(a).listen { served.send(Unit) }.use { listener ->
             val anonymous = IosTlsTransport(identity = null, limits = ConnectionLimits(), maxTlsVersion = tls_protocol_version_TLSv13)
             assertFailsWith<IOException> {
                 // Under TLS 1.3 the client may report ready before the server rejects it; then the
@@ -343,7 +355,7 @@ class IosTlsTransportTest {
     @Test
     fun tls12ClientIsRejected() = tlsTest("tls12ClientIsRejected") { (a, b) ->
         val served = Channel<Unit>(Channel.UNLIMITED)
-        IosTlsTransport(a).listen { served.send(Unit) }.use { listener ->
+        loopbackServer(a).listen { served.send(Unit) }.use { listener ->
             val legacy = IosTlsTransport(identity = b, limits = ConnectionLimits(), maxTlsVersion = tls_protocol_version_TLSv12)
             assertFailsWith<IOException> { legacy.connect("127.0.0.1", listener.port).close() }
             delay(300)
@@ -355,7 +367,7 @@ class IosTlsTransportTest {
 
     @Test
     fun closingListenerStopsAccepting() = tlsTest("closingListenerStopsAccepting") { (a, b) ->
-        val listener = IosTlsTransport(a).listen { }
+        val listener = loopbackServer(a).listen { }
         val port = listener.port
         listener.close()
         listener.close()
@@ -367,7 +379,7 @@ class IosTlsTransportTest {
     fun closingListenerUnblocksActiveHandlers() = tlsTest("closingListenerUnblocksActiveHandlers") { (a, b) ->
         val outcome = CompletableDeferred<String>()
         val started = CompletableDeferred<Unit>()
-        val listener = IosTlsTransport(a).listen { conn ->
+        val listener = loopbackServer(a).listen { conn ->
             started.complete(Unit)
             try {
                 outcome.complete(if (conn.receive() == null) "null" else "frame")
@@ -388,7 +400,7 @@ class IosTlsTransportTest {
 
     @Test
     fun closingConnectionUnblocksPendingReceive() = tlsTest("closingConnectionUnblocksPendingReceive") { (a, b) ->
-        IosTlsTransport(a).listen { conn -> conn.receive() }.use { listener ->
+        loopbackServer(a).listen { conn -> conn.receive() }.use { listener ->
             val client = IosTlsTransport(b).connect("127.0.0.1", listener.port)
             val pending = async { client.receive() }
             delay(100)
@@ -399,7 +411,7 @@ class IosTlsTransportTest {
 
     @Test
     fun cancellingReceiveClosesConnection() = tlsTest("cancellingReceiveClosesConnection") { (a, b) ->
-        IosTlsTransport(a).listen { conn -> conn.receive() }.use { listener ->
+        loopbackServer(a).listen { conn -> conn.receive() }.use { listener ->
             val client = IosTlsTransport(b).connect("127.0.0.1", listener.port)
             assertNull(withTimeoutOrNull(100) { client.receive() })
             assertTrue((client as NwFrameChannel).isClosed)
@@ -413,7 +425,7 @@ class IosTlsTransportTest {
     fun concurrentSendsDoNotInterleave() = tlsTest("concurrentSendsDoNotInterleave") { (a, b) ->
         val count = 50
         val received = CompletableDeferred<List<Frame>>()
-        IosTlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             received.complete(List(count) { conn.receive()!! })
         }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
@@ -433,7 +445,7 @@ class IosTlsTransportTest {
         for ((limits, admitted) in cases) {
             val release = CompletableDeferred<Unit>()
             val served = Channel<Unit>(Channel.UNLIMITED)
-            IosTlsTransport(a, limits).listen { served.send(Unit); release.await() }.use { listener ->
+            loopbackServer(a, limits).listen { served.send(Unit); release.await() }.use { listener ->
                 val client = IosTlsTransport(b)
                 val held = List(admitted) { client.connect("127.0.0.1", listener.port) }
                 repeat(admitted) { served.receive() }
@@ -464,7 +476,7 @@ class IosTlsTransportTest {
     fun idleReceiveTimesOutUnlessAwaitingUserDecision() = tlsTest("idleReceiveTimesOutUnlessAwaitingUserDecision") { (a, b) ->
         val limits = ConnectionLimits(idleTimeout = 500.milliseconds, decisionTimeout = 5.seconds)
         val idleResult = CompletableDeferred<Throwable?>()
-        IosTlsTransport(a, limits).listen { conn ->
+        loopbackServer(a, limits).listen { conn ->
             idleResult.complete(runCatching { conn.receive() }.exceptionOrNull())
         }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
@@ -475,7 +487,7 @@ class IosTlsTransportTest {
         }
         val decisionFrame = CompletableDeferred<Frame?>()
         val hello = hello("b")
-        IosTlsTransport(a, limits).listen { conn ->
+        loopbackServer(a, limits).listen { conn ->
             decisionFrame.complete(withContext(AwaitingUserDecision) { conn.receive() })
         }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->

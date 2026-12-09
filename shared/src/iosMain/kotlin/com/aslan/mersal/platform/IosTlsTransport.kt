@@ -43,7 +43,9 @@ import platform.Network.nw_endpoint_t
 import platform.Network.nw_endpoint_type_address
 import platform.Network.nw_endpoint_type_host
 import platform.Network.nw_listener_cancel
+import platform.Network.nw_listener_create
 import platform.Network.nw_listener_create_with_port
+import platform.Network.nw_parameters_set_local_endpoint
 import platform.Network.nw_listener_get_port
 import platform.Network.nw_listener_set_advertise_descriptor
 import platform.Network.nw_listener_set_new_connection_handler
@@ -105,6 +107,12 @@ class IosTlsTransport internal constructor(
     private val maxTlsVersion: UShort,
     /** How long a close waits for the peer's EOF after sending (see NwFrameChannel); tests shorten it. */
     private val drainBackstop: Duration = DEFAULT_DRAIN_BACKSTOP,
+    /**
+     * Address the listener binds to; null (production) listens on all interfaces. Tests that
+     * connect over loopback bind to 127.0.0.1: a wildcard listener on port P does not stop another
+     * process from holding 127.0.0.1:P, and connections to 127.0.0.1:P then reach that process.
+     */
+    private val listenHost: String? = null,
 ) : SecureTransport {
     constructor(identity: IosIdentity, limits: ConnectionLimits = ConnectionLimits()) :
         this(identity, limits, tls_protocol_version_TLSv13)
@@ -125,8 +133,14 @@ class IosTlsTransport internal constructor(
     private val verifyQueue: dispatch_queue_t = dispatch_queue_create("com.aslan.mersal.tls.verify", null)
 
     override suspend fun listen(port: Int, onConnection: suspend (SecureConnection) -> Unit): IosListener {
-        val listener = nw_listener_create_with_port(port.toString(), tlsParameters(server = true))
-            ?: throw IOException("nw_listener_create_with_port($port) failed")
+        val parameters = tlsParameters(server = true)
+        val listener = if (listenHost == null) {
+            nw_listener_create_with_port(port.toString(), parameters)
+                ?: throw IOException("nw_listener_create_with_port($port) failed")
+        } else {
+            nw_parameters_set_local_endpoint(parameters, nw_endpoint_create_host(listenHost, port.toString()))
+            nw_listener_create(parameters) ?: throw IOException("nw_listener_create($listenHost:$port) failed")
+        }
         return IosListener(listener, limits, onConnection, drainBackstop).also { it.start() }
     }
 
