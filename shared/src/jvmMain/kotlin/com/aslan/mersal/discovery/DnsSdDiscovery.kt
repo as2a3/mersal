@@ -82,7 +82,7 @@ class DnsSdDiscovery(private val dnsSd: String = DNS_SD) : Discovery {
         }
         if (j == null && procs.isEmpty()) return
         withContext(Dispatchers.IO + NonCancellable) {
-            procs.forEach { it.destroyForcibly() }
+            procs.forEach(::kill)
             procs.forEach { ignoring { it.waitFor(2, TimeUnit.SECONDS) } }
             procs.forEach(Orphans::untrack)
             j?.cancel()
@@ -130,13 +130,14 @@ class DnsSdDiscovery(private val dnsSd: String = DNS_SD) : Discovery {
     /** Starts `dns-sd [args]`, tracked so [stop] can kill it; null if [gen] is stale or it can't start. */
     private fun spawn(gen: Int, args: List<String>): Process? {
         val p = try {
-            ProcessBuilder(listOf(dnsSd) + args).redirectErrorStream(true).start()
+            // Via WATCH_PARENT: our end of its stdin stays open, so the OS closes it however this
+            // process dies (even SIGKILL), and the watcher then kills dns-sd.
+            ProcessBuilder(listOf("/bin/sh", "-c", WATCH_PARENT, "sh", dnsSd) + args).redirectErrorStream(true).start()
         } catch (e: IOException) {
             log("cannot start $dnsSd: $e")
             return null
         }
         Orphans.track(p)
-        ignoring { p.outputStream.close() }
         val tracked = synchronized(lock) { (generation == gen).also { if (it) processes += p } }
         if (!tracked) {
             kill(p)
@@ -282,6 +283,24 @@ class DnsSdDiscovery(private val dnsSd: String = DNS_SD) : Discovery {
         /** True when the dns-sd tool exists, i.e. on macOS. */
         fun isAvailable(path: String = DNS_SD): Boolean = File(path).canExecute()
 
+        /**
+         * Runs `"$@"` (dns-sd and its arguments) and kills it once stdin reaches EOF, i.e. when the
+         * JVM closes it or dies, then exits with its status. A dns-sd notices a dead parent only when
+         * it next writes, and a registered `dns-sd -R` never writes again: without this, a SIGKILLed
+         * app would leave its advert up. (A non-interactive sh gives `&` jobs /dev/null as stdin, so
+         * the watcher reads the original stdin from fd 3.)
+         */
+        private const val WATCH_PARENT = """exec 3<&0
+"${'$'}@" </dev/null &
+c=${'$'}!
+(read -r _ <&3; kill ${'$'}c 2>/dev/null) &
+w=${'$'}!
+exec 3<&-
+wait ${'$'}c
+s=${'$'}?
+kill ${'$'}w 2>/dev/null
+exit ${'$'}s"""
+
         private val SERVICE = SERVICE_TYPE.removeSuffix(".local.")
         private const val DOMAIN = "local"
         private const val DOMAIN_DOT = "local."
@@ -305,7 +324,7 @@ private object Orphans {
     private val live = ConcurrentHashMap.newKeySet<Process>()
 
     init {
-        Runtime.getRuntime().addShutdownHook(Thread({ live.forEach { it.destroyForcibly() } }, "dns-sd-cleanup"))
+        Runtime.getRuntime().addShutdownHook(Thread({ live.forEach(::kill) }, "dns-sd-cleanup"))
     }
 
     fun track(p: Process) {
@@ -314,6 +333,18 @@ private object Orphans {
 
     fun untrack(p: Process) {
         live -= p
+    }
+}
+
+/**
+ * Ends a WATCH_PARENT wrapper and its dns-sd: closing stdin makes the watcher stop dns-sd (SIGTERM,
+ * so it deregisters); anything still alive after that is killed outright.
+ */
+private fun kill(p: Process) {
+    ignoring { p.outputStream.close() }
+    if (!p.waitFor(1, TimeUnit.SECONDS)) {
+        p.descendants().forEach { it.destroyForcibly() }
+        p.destroyForcibly()
     }
 }
 
