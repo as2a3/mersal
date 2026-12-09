@@ -19,6 +19,7 @@ import com.aslan.mersal.transfer.OutgoingItem
 import com.aslan.mersal.transfer.ReceivePolicy
 import com.aslan.mersal.transfer.TransferResult
 import com.aslan.mersal.transfer.TransferSession
+import com.aslan.mersal.trust.TextStorage
 import com.aslan.mersal.trust.TrustStore
 import com.aslan.mersal.trust.TrustedPeer
 import kotlinx.coroutines.IO
@@ -55,6 +56,20 @@ private const val MAX_NAME_LENGTH = 64
 @Serializable
 private data class Settings(val name: String? = null, val policy: ReceivePolicy = ReceivePolicy.ASK)
 
+/**
+ * Storage a [NodeMode.SendOnly] node reads but never writes: a write is a bug and throws, and an
+ * unreadable blob (e.g. one the app is replacing) reads as missing, i.e. empty or default.
+ */
+private class ReadOnlyTextStorage(private val delegate: TextStorage) : TextStorage {
+    override fun read(): String? = try {
+        delegate.read()
+    } catch (e: Exception) {
+        null
+    }
+
+    override fun write(text: String) = throw IllegalStateException("State is read-only in send-only mode")
+}
+
 /** What [start] loads; immutable afterwards. */
 internal class NodeCore(val deviceId: String, val transport: SecureTransport, val trust: TrustStore) {
     val fingerprint: Fingerprint get() = transport.localFingerprint
@@ -68,6 +83,11 @@ internal class NodeCore(val deviceId: String, val transport: SecureTransport, va
  * All work runs in a child of [scope] on [Dispatchers.IO]. A node is started once; [stop] is final.
  * [limits] are the connection limits this node was configured with; the platform's transport
  * applies them. [throttle] limits incoming pairing attempts.
+ *
+ * In [NodeMode.SendOnly] the node only sends to already-paired devices: [start] reads identity,
+ * trust and settings but never listens and only browses ([Discovery.startBrowsingOnly]); [pair]
+ * reports an error; [setName], [setPolicy] and [unpair] do nothing; [port] throws. Nothing is
+ * ever written to the trust or settings storage.
  */
 class MersalNode(
     private val platform: NodePlatform,
@@ -77,7 +97,10 @@ class MersalNode(
     scope: CoroutineScope,
     val limits: ConnectionLimits = ConnectionLimits(),
     throttle: PairingThrottle = PairingThrottle(),
+    val mode: NodeMode = NodeMode.Full,
 ) : NodeController {
+    private val sendOnly = mode == NodeMode.SendOnly
+
     private val job = SupervisorJob(scope.coroutineContext[Job])
     private val scope = CoroutineScope(scope.coroutineContext + job + Dispatchers.IO)
 
@@ -101,7 +124,7 @@ class MersalNode(
     @Volatile
     private var listener: Listener? = null
 
-    private val settingsStorage = platform.settingsStorage()
+    private val settingsStorage = readable(platform.settingsStorage())
     private val settingsLock = Mutex()
     private val discoveryLock = Mutex()
     private val incoming = IncomingHandler(this)
@@ -143,21 +166,22 @@ class MersalNode(
     /** This device's id. Only valid after [start]. */
     val deviceId: String get() = started().deviceId
 
-    /** The bound listening port. Only valid after [start]. */
-    val port: Int get() = listener?.port ?: error("MersalNode is not started")
+    /** The bound listening port. Only valid after [start]; a [NodeMode.SendOnly] node has none. */
+    val port: Int
+        get() = listener?.port ?: error(if (sendOnly) "A send-only MersalNode does not listen" else "MersalNode is not started")
 
     /**
      * Loads identity, trust and settings, starts listening on an ephemeral port and starts
-     * advertising. Throws if called twice (also concurrently).
+     * advertising (SendOnly: neither; it only browses). Throws if called twice (also concurrently).
      */
     suspend fun start() {
         check(startCalled.compareAndSet(false, true)) { "MersalNode already started" }
         val started = withContext(Dispatchers.IO) {
             val identity = platform.loadIdentity()
-            val trust = TrustStore(platform.trustStorage())
+            val trust = TrustStore(readable(platform.trustStorage()))
             loadSettings()
             val c = NodeCore(identity.deviceId, identity.transport, trust)
-            listener = c.transport.listen(0) { conn -> incoming.handle(c, conn) }
+            if (!sendOnly) listener = c.transport.listen(0) { conn -> incoming.handle(c, conn) }
             c
         }
         core = started
@@ -205,7 +229,7 @@ class MersalNode(
     private suspend fun syncDiscovery() {
         val c = core?.takeIf { discoveryWanted && !stopped } // Non-null iff discovery should run.
         if (c != null && !discoveryRunning) {
-            discovery.start(advert(c))
+            if (sendOnly) discovery.startBrowsingOnly(c.deviceId) else discovery.start(advert(c))
             discoveryRunning = true
         } else if (c == null && discoveryRunning) {
             discoveryRunning = false
@@ -218,17 +242,26 @@ class MersalNode(
         manualPeers.update { it.upsert(endpoint) }
     }
 
-    override fun pair(deviceId: String) = launchAction { runPair(it, deviceId) }
+    override fun pair(deviceId: String) {
+        if (sendOnly) return emit(NodeEvent.Error("Pair devices in the Mersal app"))
+        launchAction { runPair(it, deviceId) }
+    }
 
     override fun send(deviceId: String, items: List<OutgoingItem>) = launchAction { runSend(it, deviceId, items) }
 
+    /** Updates and persists the receive policy; a no-op in [NodeMode.SendOnly]. */
     override fun setPolicy(p: ReceivePolicy) {
+        if (sendOnly) return
         _policy.value = p
         persist("settings") { saveSettings() }
     }
 
-    /** Updates [localName] (trimmed, at most 64 chars; blank is ignored), persists and re-advertises. */
+    /**
+     * Updates [localName] (trimmed, at most 64 chars; blank is ignored), persists and re-advertises.
+     * A no-op in [NodeMode.SendOnly], which neither persists nor advertises.
+     */
     override fun setName(name: String) {
+        if (sendOnly) return
         val clean = name.trim().take(MAX_NAME_LENGTH)
         if (clean.isEmpty()) return
         _localName.value = clean
@@ -251,7 +284,9 @@ class MersalNode(
         }
     }
 
+    /** Forgets a paired device; a no-op in [NodeMode.SendOnly], which never writes trust. */
     override fun unpair(deviceId: String) {
+        if (sendOnly) return
         val c = core ?: return
         trusted.update { list -> list.filterNot { it.deviceId == deviceId } } // Immediate; the store follows.
         persist("trust") { c.trust.remove(deviceId) }
@@ -427,6 +462,9 @@ class MersalNode(
     private suspend fun saveSettings() = settingsLock.withLock {
         settingsStorage.write(ProtocolJson.encodeToString(Settings(_localName.value, _policy.value)))
     }
+
+    /** [storage] as this node may use it: read-only in [NodeMode.SendOnly]. */
+    private fun readable(storage: TextStorage): TextStorage = if (sendOnly) ReadOnlyTextStorage(storage) else storage
 
     private fun started(): NodeCore = core ?: error("MersalNode is not started")
 }

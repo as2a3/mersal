@@ -204,6 +204,58 @@ class NwDiscoveryTest {
         }
     }
 
+    @Test
+    fun browseOnlyNeedsNoListenerAndStopsCleanly() = runBlocking {
+        var asked = 0
+        val discovery = NwDiscovery { asked++; null }
+        discovery.startBrowsingOnly("self")
+        assertFailsWith<IllegalStateException> { discovery.startBrowsingOnly("self") }
+        assertFailsWith<IllegalStateException> { discovery.start(Advert("self", "X", "ios", 1)) }
+        discovery.listenerChanged() // No-op while browsing only.
+        assertNull(discovery.advertisingOn)
+        assertEquals(0, asked, "browse-only never asks for a listener")
+        discovery.stop()
+        discovery.stop() // Idempotent.
+        assertTrue(discovery.peers.value.isEmpty())
+
+        // Restart after stop works.
+        discovery.startBrowsingOnly("self")
+        discovery.stop()
+        assertEquals(0, asked)
+    }
+
+    @Test
+    fun browseOnlyFindsAnAdvertisingInstance() = runBlocking {
+        val run = Random.nextLong().toULong().toString(16)
+        val l = transport().listen(0) {}
+        val advertiser = NwDiscovery { l }
+        val browser = NwDiscovery { null }
+        val idA = "nwtest-ba-$run"
+        val idB = "nwtest-bb-$run"
+        try {
+            withTimeout(60_000) {
+                advertiser.start(Advert(idB, "Beta", "ios", l.port))
+                browser.startBrowsingOnly(idA)
+                val seen = withTimeoutOrNull(10_000) {
+                    browser.peers.first { peers -> peers.any { it.advert.deviceId == idB } }.single { it.advert.deviceId == idB }
+                }
+                if (seen == null) {
+                    println(
+                        "SKIPPED NwDiscoveryTest.browseOnlyFindsAnAdvertisingInstance: no Bonjour peer found within 10 s " +
+                            "(simulator Bonjour / local network may be blocked)",
+                    )
+                    return@withTimeout
+                }
+                assertEquals(Advert(idB, "Beta", "ios", l.port), seen.advert)
+                assertNull(browser.advertisingOn)
+            }
+        } finally {
+            browser.stop()
+            advertiser.stop()
+            l.close()
+        }
+    }
+
     /** A transport without an identity: its listener can advertise; TLS is irrelevant here. */
     private fun transport() = IosTlsTransport(null, ConnectionLimits(), tls_protocol_version_TLSv13)
 }

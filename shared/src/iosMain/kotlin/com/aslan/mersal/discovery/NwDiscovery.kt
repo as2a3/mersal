@@ -79,6 +79,8 @@ private const val MAX_CONCURRENT_RESOLVES = 4
  * [listener] via [IosListener.advertise]; the advertised port is that listener's port. [start] throws
  * [IllegalStateException] if there is no listener yet (MersalNode listens before it starts discovery).
  * [stop] calls [IosListener.stopAdvertising]. If the listener is replaced, [listenerChanged] moves the advert.
+ * [startBrowsingOnly] (send-only nodes) browses without advertising and never touches [listener];
+ * [listenerChanged] is then a no-op.
  *
  * **Browsing.** An `NWBrowser` with TXT records. If the browser fails it is recreated once, after
  * [BROWSER_RETRY_DELAY]; after a second failure browsing stays off until the next [start]. A Bonjour
@@ -112,10 +114,15 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
     /** Pending resolve per service instance name; a newer result for the name replaces it. */
     private val resolving = HashMap<String, Job>()
 
-    /** What one [start] browses with; [gen] is its generation. */
-    private class Session(val self: Advert, val gen: Int, val scope: CoroutineScope, val semaphore: Semaphore)
+    /** What one start browses with: [selfId] is ignored; [gen] is its generation. */
+    private class Session(val selfId: String, val gen: Int, val scope: CoroutineScope, val semaphore: Semaphore)
 
-    override suspend fun start(self: Advert) {
+    override suspend fun start(self: Advert) = begin(self.deviceId, advert = self)
+
+    override suspend fun startBrowsingOnly(selfId: String) = begin(selfId, advert = null)
+
+    /** Starts browsing (ignoring [selfId]) and, if [advert] is non-null, advertises it on [listener]. */
+    private fun begin(selfId: String, advert: Advert?) {
         val gen = lock.locked {
             check(!started) { "Discovery already started" }
             started = true
@@ -128,13 +135,15 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
             // Read the listener under the lock, as listenerChanged() does: a listener replaced before
             // this block is picked up here, one replaced after it is moved to by listenerChanged().
             lock.locked {
-                val target = listener() ?: throw IllegalStateException("No IosListener to advertise on; listen first")
-                advertisedOn = target
-                advertisedSelf = self
                 scope = resolveScope
-                target.advertise(serviceInstanceName(self.name, self.deviceId), NW_SERVICE_TYPE, self.toTxt())
+                if (advert != null) {
+                    val target = listener() ?: throw IllegalStateException("No IosListener to advertise on; listen first")
+                    advertisedOn = target
+                    advertisedSelf = advert
+                    target.advertise(serviceInstanceName(advert.name, advert.deviceId), NW_SERVICE_TYPE, advert.toTxt())
+                }
             }
-            startBrowser(Session(self, gen, resolveScope, Semaphore(MAX_CONCURRENT_RESOLVES)), retriesLeft = 1)
+            startBrowser(Session(selfId, gen, resolveScope, Semaphore(MAX_CONCURRENT_RESOLVES)), retriesLeft = 1)
         } catch (t: Throwable) {
             teardown()
             throw t
@@ -190,7 +199,7 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
         val name = nw_endpoint_get_bonjour_service_name(endpoint)?.toKString() ?: return
         val txt = nw_browse_result_copy_txt_record_object(new)?.let { txtRecordToMap(it) } ?: emptyMap()
         // Null for an invalid advert or our own: such an instance is dropped and not resolved.
-        val id = Advert.fromTxt(txt, 0)?.deviceId?.takeIf { it != session.self.deviceId }
+        val id = Advert.fromTxt(txt, 0)?.deviceId?.takeIf { it != session.selfId }
         lock.locked {
             if (!active(session.gen)) return
             resolving.remove(name)?.cancel()
@@ -233,11 +242,12 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
 
     /**
      * Call after the listener that [listener] returns was replaced (e.g. the old one failed): while
-     * started, the advert moves to the new listener (and so to its port). No-op when stopped.
+     * started, the advert moves to the new listener (and so to its port). No-op when stopped or
+     * browsing only.
      */
     fun listenerChanged() {
         lock.locked {
-            val self = advertisedSelf ?: return // Not started (or start is still running).
+            val self = advertisedSelf ?: return // Not started, browsing only, or start is still running.
             val target = listener() ?: return
             if (target === advertisedOn) return
             advertisedOn?.stopAdvertising()

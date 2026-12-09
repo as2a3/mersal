@@ -70,5 +70,13 @@ interface Discovery {
     /** Advertises [self] and starts browsing. Throws [IllegalStateException] if already started. */
     suspend fun start(self: Advert)
 
+    /**
+     * Starts browsing without advertising (send-only nodes), ignoring adverts for [selfId]. [stop]
+     * ends it as it ends [start]. Throws [IllegalStateException] if already started; the default
+     * throws [UnsupportedOperationException] (only NwDiscovery supports it).
+     */
+    suspend fun startBrowsingOnly(selfId: String): Unit =
+        throw UnsupportedOperationException("Browse-only discovery is not supported on this platform")
+
     suspend fun stop()
 }
