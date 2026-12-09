@@ -2,7 +2,7 @@ package com.aslan.mersal.interop
 
 import com.aslan.mersal.discovery.Advert
 import com.aslan.mersal.discovery.Discovery
-import com.aslan.mersal.discovery.JmDnsDiscovery
+import com.aslan.mersal.discovery.DnsSdDiscovery
 import com.aslan.mersal.discovery.PeerEndpoint
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.node.NodeEvent
@@ -26,9 +26,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume.assumeTrue
 import java.io.File
-import java.net.Inet4Address
 import java.net.InetAddress
-import java.net.NetworkInterface
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.test.Test
@@ -46,9 +44,9 @@ import kotlin.test.assertIs
  * 2. iOS sends a file and a text, twice, on two connections (a second handshake to the same server).
  * 3. This node (client) sends a file and a text to the iOS node (server).
  * 4. iOS writes `ios.done`; this node then stays up [HOLD_ENV] seconds (default 0) and stops.
- * Bonjour (JmDNS seeing the iOS advert) is reported but does not fail the run. Both nodes listen on
- * 127.0.0.1 only, so the iOS advert is not visible on the network and that line reports "no"; the
- * macOS desktop app discovers through dns-sd, not JmDNS, anyway.
+ * Discovery is the macOS desktop app's: [DnsSdDiscovery] (the system Bonjour daemon, via dns-sd).
+ * Whether it sees the iOS advert is reported but does not fail the run (it does, though the iOS
+ * node listens on 127.0.0.1 only).
  */
 class JvmInteropPeerTest {
     @Test
@@ -58,7 +56,8 @@ class JvmInteropPeerTest {
         val dir = File(dirPath!!)
         val root = Files.createTempDirectory("mersal-interop-jvm").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val bonjour = JmDnsDiscovery(multicastAddress())
+        assumeTrue("dns-sd not available: interop check skipped", DnsSdDiscovery.isAvailable())
+        val bonjour = DnsSdDiscovery()
         // Listen on 127.0.0.1, where iOS dials us: a wildcard listener on P loses dials to 127.0.0.1:P to
         // any other local process holding that address.
         val node = MersalNode(
@@ -112,7 +111,7 @@ class JvmInteropPeerTest {
 
                     // Bonjour (informational): did JmDNS see the iOS advert?
                     val seen = withTimeoutOrNull(10_000) { bonjour.peers.first { p -> p.any { it.advert.deviceId == iosId } } }
-                    log("BONJOUR jmdns (bound to ${multicastAddress()}) sees iOS advert: ${seen?.firstOrNull { it.advert.deviceId == iosId } ?: "no"}")
+                    log("BONJOUR dns-sd sees iOS advert: ${seen?.firstOrNull { it.advert.deviceId == iosId } ?: "no"}")
 
                     // 4. Wait for iOS to finish verifying, then hold.
                     waitForFile(File(dir, "ios.done"))
@@ -175,12 +174,6 @@ class JvmInteropPeerTest {
         fun interopBytes(size: Int, seed: Int) = ByteArray(size) { ((it * 31 + seed * 101 + (it shr 8)) and 0xff).toByte() }
 
         fun log(message: String) = println("[interop-jvm] $message")
-
-        fun multicastAddress(): InetAddress? =
-            NetworkInterface.getNetworkInterfaces().toList()
-                .filter { it.isUp && !it.isLoopback && it.supportsMulticast() }
-                .flatMap { it.inetAddresses.toList() }
-                .firstOrNull { it is Inet4Address && !it.isLinkLocalAddress }
 
         fun writePeer(dir: File, side: String, port: Int, deviceId: String) {
             val tmp = File(dir, "$side.peer.tmp").apply { writeText("$port\n$deviceId\n") }
