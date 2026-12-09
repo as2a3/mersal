@@ -5,7 +5,9 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.toKString
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -69,6 +71,8 @@ import platform.Security.sec_protocol_options_set_local_identity
 import platform.Security.sec_protocol_options_set_max_tls_protocol_version
 import platform.Security.sec_protocol_options_set_min_tls_protocol_version
 import platform.Security.sec_protocol_options_set_peer_authentication_required
+import platform.Security.sec_protocol_options_set_tls_resumption_enabled
+import platform.Security.sec_protocol_options_set_tls_tickets_enabled
 import platform.Security.sec_protocol_options_set_verify_block
 import platform.Security.sec_trust_copy_ref
 import platform.Security.tls_protocol_version_TLSv13
@@ -150,6 +154,10 @@ class IosTlsTransport internal constructor(
                 sec_protocol_options_set_max_tls_protocol_version(options, maxTlsVersion)
                 if (identity != null) sec_protocol_options_set_local_identity(options, identity)
                 if (server) sec_protocol_options_set_peer_authentication_required(options, true)
+                // Full handshakes only: a resumed session may expose no peer certificate chain, and
+                // establish() needs the peer's leaf from this connection's own handshake.
+                sec_protocol_options_set_tls_resumption_enabled(options, false)
+                sec_protocol_options_set_tls_tickets_enabled(options, false)
                 sec_protocol_options_set_verify_block(
                     options,
                     { _, trust, complete -> complete?.invoke(hasLeafCertificate(trust)) },
@@ -293,7 +301,13 @@ class IosListener internal constructor(
      */
     val failed: StateFlow<Boolean> = _failed.asStateFlow()
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * Serves incoming sessions, which do blocking file writes: IO, like the JVM TlsListener. An
+     * uncaught exception is logged; on Kotlin/Native it would otherwise abort the process.
+     */
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> nwLog("listener: $e") },
+    )
 
     /** Guards every field below; they are touched from the listener queue and handler coroutines. */
     private val lock = NSLock()

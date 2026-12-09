@@ -11,6 +11,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
+import com.aslan.mersal.discovery.Advert
+import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.node.IosNodePlatform
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.KeychainException
@@ -51,10 +53,13 @@ private class IosApp {
         saveDir = appDirectory(NSDocumentDirectory),
         keyStore = KeychainKeyStore(),
     )
-    private val node = MersalNode(platform, "ios", UIDevice.currentDevice.name, platform.discovery(), scope)
+    private val discovery: Discovery = NonFatalDiscovery(platform.discovery()) { e ->
+        viewModel.reportError("Discovery could not start: ${e.message ?: e::class.simpleName}")
+    }
+    private val node = MersalNode(platform, "ios", UIDevice.currentDevice.name, discovery, scope)
 
     /** Created before the node starts so no event is missed. */
-    val viewModel = MersalViewModel(node, IosPlatformActions(), scope)
+    val viewModel: MersalViewModel = MersalViewModel(node, IosPlatformActions(), scope)
     val picker = IosFilePicker { viewModel.reportError(it) }
 
     private val _startError = MutableStateFlow<String?>(null)
@@ -98,6 +103,26 @@ private class IosApp {
             } catch (e: Exception) {
                 _startError.value = e.message ?: e::class.simpleName ?: "unknown error"
             }
+        }
+    }
+}
+
+/**
+ * Reports a failed [Discovery.start] through [onError] instead of throwing, so the node (whose
+ * listener is already up) still starts and manually added peers work; the next foreground restarts
+ * discovery. Without this, MersalNode.start() would fail and the app would show "could not start".
+ */
+private class NonFatalDiscovery(
+    private val delegate: Discovery,
+    private val onError: (Exception) -> Unit,
+) : Discovery by delegate {
+    override suspend fun start(self: Advert) {
+        try {
+            delegate.start(self)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onError(e)
         }
     }
 }

@@ -14,7 +14,9 @@ import com.aslan.mersal.platform.nwLog
 import com.aslan.mersal.transfer.FileSink
 import com.aslan.mersal.trust.TextStorage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -84,7 +86,9 @@ class IosNodePlatform(
     ) : Listener {
         private val lock = NSLock()
         private var closed = false
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        private val scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> nwLog("listener watcher: $e") },
+        )
 
         @Volatile
         var current: IosListener = first
@@ -107,7 +111,12 @@ class IosNodePlatform(
             }
             if (!swapped) return replacement.close()
             nwLog("listener replaced: port ${listener.port} -> ${replacement.port}")
-            discovery?.listenerChanged()
+            try {
+                discovery?.listenerChanged()
+            } catch (e: Exception) {
+                // Keep watching: the new listener accepts connections even if it is not advertised.
+                nwLog("could not move the advert to port ${replacement.port}: ${e.message ?: e}")
+            }
             watch(replacement)
         }
 

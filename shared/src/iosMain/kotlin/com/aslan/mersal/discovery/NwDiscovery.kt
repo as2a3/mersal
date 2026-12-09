@@ -122,16 +122,18 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
             ++generation
         }
         try {
-            val target = listener() ?: throw IllegalStateException("No IosListener to advertise on; listen first")
             val resolveScope = CoroutineScope(
                 SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> nwLog("discovery: $e") },
             )
+            // Read the listener under the lock, as listenerChanged() does: a listener replaced before
+            // this block is picked up here, one replaced after it is moved to by listenerChanged().
             lock.locked {
+                val target = listener() ?: throw IllegalStateException("No IosListener to advertise on; listen first")
                 advertisedOn = target
                 advertisedSelf = self
                 scope = resolveScope
+                target.advertise(serviceInstanceName(self.name, self.deviceId), NW_SERVICE_TYPE, self.toTxt())
             }
-            target.advertise(serviceInstanceName(self.name, self.deviceId), NW_SERVICE_TYPE, self.toTxt())
             startBrowser(Session(self, gen, resolveScope, Semaphore(MAX_CONCURRENT_RESOLVES)), retriesLeft = 1)
         } catch (t: Throwable) {
             teardown()
