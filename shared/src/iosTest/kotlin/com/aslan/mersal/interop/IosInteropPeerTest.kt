@@ -1,5 +1,6 @@
 package com.aslan.mersal.interop
 
+import com.aslan.mersal.platform.ConnectionLimits
 import com.aslan.mersal.discovery.Advert
 import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.discovery.PeerEndpoint
@@ -56,7 +57,10 @@ class IosInteropPeerTest {
         withKeychainStores("interopWithJvmPeer") { stores ->
             val root = newTempDir("mersal-interop-ios")
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val platform = IosNodePlatform("$root/data", "$root/save", stores[0])
+            // Listen on 127.0.0.1, where the JVM dials us: a wildcard listener on P loses dials to
+            // 127.0.0.1:P to any other local process holding that address. (Its advert is then
+            // loopback-only; see JvmInteropPeerTest.)
+            val platform = IosNodePlatform("$root/data", "$root/save", stores[0], ConnectionLimits(), listenHost = "127.0.0.1")
             val bonjour = platform.discovery()
             val node = MersalNode(platform, "ios", "iOS-Interop", NonFatal(bonjour), scope)
             val events = MutableStateFlow<List<NodeEvent>>(emptyList())

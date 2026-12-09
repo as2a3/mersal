@@ -46,7 +46,9 @@ import kotlin.test.assertIs
  * 2. iOS sends a file and a text, twice, on two connections (a second handshake to the same server).
  * 3. This node (client) sends a file and a text to the iOS node (server).
  * 4. iOS writes `ios.done`; this node then stays up [HOLD_ENV] seconds (default 0) and stops.
- * Bonjour (JmDNS seeing the iOS advert) is reported but does not fail the run.
+ * Bonjour (JmDNS seeing the iOS advert) is reported but does not fail the run. Both nodes listen on
+ * 127.0.0.1 only, so the iOS advert is not visible on the network and that line reports "no"; the
+ * macOS desktop app discovers through dns-sd, not JmDNS, anyway.
  */
 class JvmInteropPeerTest {
     @Test
@@ -57,7 +59,12 @@ class JvmInteropPeerTest {
         val root = Files.createTempDirectory("mersal-interop-jvm").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val bonjour = JmDnsDiscovery(multicastAddress())
-        val node = MersalNode(File(root, "data"), File(root, "save"), "desktop", "JVM-Interop", NonFatal(bonjour), scope)
+        // Listen on 127.0.0.1, where iOS dials us: a wildcard listener on P loses dials to 127.0.0.1:P to
+        // any other local process holding that address.
+        val node = MersalNode(
+            File(root, "data"), File(root, "save"), "desktop", "JVM-Interop", NonFatal(bonjour), scope,
+            listenHost = InetAddress.getByName("127.0.0.1"),
+        )
         val events = MutableStateFlow<List<NodeEvent>>(emptyList())
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             node.events.collect { e ->
