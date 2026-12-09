@@ -78,6 +78,9 @@ internal class NwFrameChannel(
 ) : SecureConnection {
     private val readyAt = TimeSource.Monotonic.markNow()
     private val confirmed = AtomicBoolean(handshakeConfirmed)
+
+    /** We sent something the peer has not answered yet (no data received since); see [close]. */
+    private val sentSinceRead = AtomicBoolean(false)
     private val sendMutex = Mutex()
     private val closed = AtomicBoolean(false)
 
@@ -173,6 +176,7 @@ internal class NwFrameChannel(
                     when {
                         content != null && dispatch_data_get_size(content) > 0u -> {
                             confirmed.store(true)
+                            sentSinceRead.store(false)
                             ReadResult.Data(content.toByteArray(), isComplete)
                         }
                         error != null -> ReadResult.Failed(error.describe())
@@ -192,6 +196,7 @@ internal class NwFrameChannel(
         pendingWrite.store(result)
         try {
             if (closed.load()) throw IOException("Connection closed")
+            sentSinceRead.store(true)
             val data = bytes.toDispatchData()
             nw_connection_send(connection, data, streamContext(), true) { error ->
                 result.complete(error?.describe())
@@ -208,12 +213,12 @@ internal class NwFrameChannel(
             // Boxed so that a null result (EOF) is told apart from the timeout.
             val result = withTimeoutOrNull(limit) { Box(block()) }
             if (result == null) {
-                close()
+                close(abort = true)
                 throw TransportTimeoutException("No progress from peer within $limit")
             }
             return result.value
         } catch (e: CancellationException) {
-            close()
+            close(abort = true)
             throw e
         }
     }
@@ -221,34 +226,53 @@ internal class NwFrameChannel(
     private class Box<T>(val value: T)
 
     /**
-     * Closes like the JVM's SSLSocket.close(): what we sent is delivered, then the peer's pending
-     * read returns EOF promptly. Pending reads and writes complete at once.
+     * Closes like the JVM's SSLSocket.close(): what we sent is delivered, and the peer's pending
+     * read returns EOF. Pending reads and writes complete at once.
      *
      * Network.framework sends close_notify + FIN only when the connection is cancelled; a final
-     * send (even NW_CONNECTION_FINAL_MESSAGE_CONTEXT) does not half-close a TLS stream. So we send
-     * final (flushing what we queued) and cancel once that completes. One exception: a TLS 1.3
-     * client reports ready before its own flight (Certificate, CertificateVerify, Finished) is on
-     * the wire, and a cancel then discards it, so the server fails with errSSLClosedNoNotify.
-     * Until the handshake is [confirmed], the cancel therefore waits until [HANDSHAKE_SETTLE_MS]
-     * after ready. As safety nets, the peer's EOF (drained) also triggers the cancel, and
-     * [GRACEFUL_CLOSE_MS] after close it is cancelled regardless.
+     * send (even NW_CONNECTION_FINAL_MESSAGE_CONTEXT) does not half-close a TLS stream, and a
+     * cancel may discard what TLS still holds. A send completion only means the stack took the
+     * data. So, after a final send (which queues behind everything we sent):
+     * - If we sent anything since the last data we received, the peer may still be reading it:
+     *   drain until the peer's EOF, then cancel ([DRAIN_BACKSTOP_MS] at most). In the protocol the
+     *   reader closes after the last frame (e.g. DONE), so that EOF comes promptly.
+     * - Else, if we are a client whose handshake is not yet confirmed: a TLS 1.3 client reports
+     *   ready before its own flight (Certificate, CertificateVerify, Finished) is on the wire, and
+     *   a cancel then discards it (server: errSSLClosedNoNotify). Cancel [HANDSHAKE_SETTLE_MS]
+     *   after ready. (Draining here would deadlock with a peer that waits for our EOF.)
+     * - Else cancel as soon as the final send completes, so the peer sees EOF at once.
+     * The peer's EOF also triggers the cancel, and [GRACEFUL_CLOSE_MS] bounds the prompt paths.
      */
-    override fun close() {
+    override fun close() = close(abort = false)
+
+    /** [abort]: the stream is broken (timeout, cancelled I/O); never wait on the peer. */
+    private fun close(abort: Boolean) {
         if (!closed.compareAndSet(false, true)) return
         pendingRead.load()?.complete(ReadResult.Closed)
         pendingWrite.load()?.complete("connection closed")
         val connection = connection
-        val cancelSafely = {
-            val wait = HANDSHAKE_SETTLE_MS.milliseconds - readyAt.elapsedNow()
-            if (confirmed.load() || !wait.isPositive()) {
-                nw_connection_cancel(connection)
-            } else {
-                cancelAfter(connection, wait.inWholeMilliseconds)
+        val cancelNow = { nw_connection_cancel(connection) }
+        when {
+            !abort && sentSinceRead.load() -> {
+                mersal_nw_connection_send_final(connection) { _ -> } // see nwshim.def
+                drainThenCancel(connection, cancelNow)
+                cancelAfter(connection, DRAIN_BACKSTOP_MS)
+            }
+            !abort && !confirmed.load() -> {
+                val settle = {
+                    val wait = HANDSHAKE_SETTLE_MS.milliseconds - readyAt.elapsedNow()
+                    cancelAfter(connection, wait.inWholeMilliseconds.coerceAtLeast(0))
+                }
+                mersal_nw_connection_send_final(connection) { _ -> settle() }
+                drainThenCancel(connection, settle)
+                cancelAfter(connection, GRACEFUL_CLOSE_MS)
+            }
+            else -> {
+                mersal_nw_connection_send_final(connection) { _ -> cancelNow() }
+                drainThenCancel(connection, cancelNow)
+                cancelAfter(connection, GRACEFUL_CLOSE_MS)
             }
         }
-        mersal_nw_connection_send_final(connection) { _ -> cancelSafely() } // see nwshim.def
-        drainThenCancel(connection, cancelSafely)
-        cancelAfter(connection, GRACEFUL_CLOSE_MS)
     }
 
     private sealed interface ReadResult {
@@ -262,6 +286,7 @@ internal class NwFrameChannel(
         const val HEADER_SIZE = 5
         const val GRACEFUL_CLOSE_MS = 2_000L
         const val HANDSHAKE_SETTLE_MS = 250L
+        const val DRAIN_BACKSTOP_MS = 10_000L
     }
 }
 

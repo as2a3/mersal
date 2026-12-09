@@ -89,9 +89,10 @@ import kotlin.time.Duration.Companion.seconds
  * Known divergence from the JVM transport: connection slots (caps) are freed as soon as a handler
  * returns or a handshake fails, but the OS-level flow can linger. A client closing within
  * 250 ms of connecting, before it has received anything, holds its close that long so its TLS
- * handshake flight is not discarded (see NwFrameChannel.close); a peer that never sends us EOF
- * keeps our side's flow up to 2 s; and after a failed TLS handshake Network.framework sends the
- * peer its FIN only ~10 s later.
+ * handshake flight is not discarded (see NwFrameChannel.close). A side that closes with data the
+ * peer has not answered keeps its flow until the peer's EOF, at most 10 s (so a peer that reads
+ * the last frame and then waits for EOF instead of closing sees it only then); otherwise at most
+ * 2 s. After a failed TLS handshake Network.framework sends the peer its FIN only ~10 s later.
  */
 @OptIn(ExperimentalForeignApi::class)
 class IosTlsTransport internal constructor(

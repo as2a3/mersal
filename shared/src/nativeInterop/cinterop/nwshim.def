@@ -4,8 +4,9 @@
 # typed return value to kotlin.Any is not supported"), aborting the process. So:
 # - mersal_nw_connection_receive drops the context argument before Kotlin sees it;
 # - mersal_nw_connection_send_final sends with NW_CONNECTION_FINAL_MESSAGE_CONTEXT, which Kotlin
-#   cannot read. Only that sentinel half-closes the stream (TLS close_notify + TCP FIN): a context
-#   from nw_content_context_create marked final does not reach the peer as EOF.
+#   cannot read. It marks the end of our output, queued behind everything sent before it. On this
+#   OS it does NOT half-close a TLS stream: the peer gets close_notify + FIN only when the
+#   connection is cancelled (see NwFrameChannel.close).
 language = Objective-C
 package = com.aslan.mersal.platform.nw
 ---
@@ -25,7 +26,7 @@ static inline void mersal_nw_connection_receive(
 
 typedef void (^mersal_nw_send_completion_t)(nw_error_t _Nullable error);
 
-/** Ends our side of the stream: flushes queued data, then sends close_notify and FIN. */
+/** Marks the end of our output (queued after earlier sends). Does not send close_notify/FIN. */
 static inline void mersal_nw_connection_send_final(
     nw_connection_t _Nonnull connection, mersal_nw_send_completion_t _Nonnull completion) {
     nw_connection_send(connection, NULL, NW_CONNECTION_FINAL_MESSAGE_CONTEXT, true, completion);

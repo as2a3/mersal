@@ -170,34 +170,57 @@ class IosTlsTransportTest {
         val limit = 500.milliseconds
         // Client closes; the server's pending receive returns null.
         val serverWaiting = CompletableDeferred<Unit>()
-        val serverSawEof = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
+        val serverResult = CompletableDeferred<Pair<Frame?, TimeSource.Monotonic.ValueTimeMark>>()
         IosTlsTransport(a).listen { conn ->
             serverWaiting.complete(Unit)
             val frame = conn.receive()
-            serverSawEof.complete(TimeSource.Monotonic.markNow())
-            assertNull(frame)
+            serverResult.complete(frame to TimeSource.Monotonic.markNow())
         }.use { listener ->
             val client = IosTlsTransport(b).connect("127.0.0.1", listener.port)
             serverWaiting.await()
             delay(100) // let the server block in receive()
-            val closedAt = TimeSource.Monotonic.markNow()
             client.close()
-            val elapsed = serverSawEof.await() - closedAt
-            assertTrue(elapsed < limit, "server saw EOF ${elapsed} after the client's close")
+            val closed = TimeSource.Monotonic.markNow()
+            val (frame, sawEof) = serverResult.await()
+            assertNull(frame)
+            val elapsed = sawEof - closed
+            assertTrue(elapsed < limit, "server saw EOF $elapsed after the client's close returned")
         }
         // Server handler returns; the client's pending receive returns null.
         val release = CompletableDeferred<Unit>()
-        val handlerReturnedAt = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
+        val handlerReturned = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
         IosTlsTransport(a).listen {
             release.await()
-            handlerReturnedAt.complete(TimeSource.Monotonic.markNow())
+            handlerReturned.complete(TimeSource.Monotonic.markNow())
         }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
-                val eof = async { client.receive().also { assertNull(it) }; TimeSource.Monotonic.markNow() }
+                val eof = async { client.receive() to TimeSource.Monotonic.markNow() }
                 delay(100) // let the client block in receive()
                 release.complete(Unit)
-                val elapsed = eof.await() - handlerReturnedAt.await()
-                assertTrue(elapsed < limit, "client saw EOF ${elapsed} after the server handler returned")
+                val (frame, sawEof) = eof.await()
+                assertNull(frame)
+                val elapsed = sawEof - handlerReturned.await()
+                assertTrue(elapsed < limit, "client saw EOF $elapsed after the server handler returned")
+            }
+        }
+    }
+
+    /**
+     * The TransferSession tail: the sender writes its last CHUNKs and DONE, returns and closes,
+     * while the receiver is slow. Nothing it sent may be lost to the close.
+     */
+    @Test
+    fun slowReaderGetsLargeTailBeforeClose() = tlsTest("slowReaderGetsLargeTailBeforeClose") { (a, b) ->
+        val chunks = List(16) { i -> Frame(FrameType.CHUNK, ByteArray(MAX_PAYLOAD) { (i * 7 + it).toByte() }) }
+        val done = Frame(FrameType.DONE, ByteArray(0))
+        IosTlsTransport(a).listen { conn ->
+            chunks.forEach { conn.send(it) }
+            conn.send(done)
+        }.use { listener ->
+            IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
+                delay(750) // slow receiver: the server has returned and closed by now
+                for (expected in chunks + done) assertEquals(expected, client.receive())
+                assertNull(client.receive())
             }
         }
     }
