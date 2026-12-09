@@ -307,13 +307,17 @@ class SharedContainerTest {
 
     @Test
     fun appRefusesItsOwnStorageOnceItMayHaveUsedTheSharedOne() {
-        for (started in listOf(false, true)) for (migrated in listOf(false, true)) for (ready in listOf(false, true)) {
-            val expected = if (started || migrated || ready) StoragePlan.Refuse else StoragePlan.Own
-            assertEquals(expected, storagePlanWithoutShared(started, migrated, ready), "started=$started migrated=$migrated ready=$ready")
+        for (started in listOf(false, true)) for (migrated in listOf(false, true)) for (ready in listOf(false, true)) for (marker in listOf(false, true)) {
+            val expected = if (started || migrated || ready || marker) StoragePlan.Refuse else StoragePlan.Own
+            assertEquals(
+                expected, storagePlanWithoutShared(started, migrated, ready, marker),
+                "started=$started migrated=$migrated ready=$ready marker=$marker",
+            )
         }
         // A half-finished migration (state files or verification failed) already counts.
-        assertEquals(StoragePlan.Refuse, storagePlanWithoutShared(migrationStarted = true, migrated = false, storageReady = false))
-        assertEquals(StoragePlan.Own, storagePlanWithoutShared(migrationStarted = false, migrated = false, storageReady = false))
+        assertEquals(StoragePlan.Refuse, storagePlanWithoutShared(migrationStarted = true, migrated = false, storageReady = false, markerPending = false))
+        assertEquals(StoragePlan.Refuse, storagePlanWithoutShared(migrationStarted = false, migrated = false, storageReady = false, markerPending = true))
+        assertEquals(StoragePlan.Own, storagePlanWithoutShared(migrationStarted = false, migrated = false, storageReady = false, markerPending = false))
     }
 
     private fun write(path: String, text: String) {

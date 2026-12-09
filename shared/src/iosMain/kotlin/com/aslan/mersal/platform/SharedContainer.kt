@@ -110,13 +110,18 @@ internal enum class StoragePlan {
  * The plan when the App Group dir or the shared keychain group is unavailable: the app's own
  * storage, unless the app may have put its identity in the shared group before. That is so once a
  * migration has started ([migrationStarted]: even a half-finished one may have moved the identity),
- * after a completed one ([migrated]), or when the App Group dir carries the storage-ready flag
- * ([storageReady]). A store without access group might then not see that identity (the group is not
+ * after a completed one ([migrated]), when the App Group dir carries the storage-ready flag
+ * ([storageReady]), or when it carries the durable migration marker ([markerPending]). A store without access group might then not see that identity (the group is not
  * entitled now); its loadOrCreate would create a new one, and create() deletes the service's items
  * in every group it can reach, so the identity would be lost. The app shows an error instead.
  */
-internal fun storagePlanWithoutShared(migrationStarted: Boolean, migrated: Boolean, storageReady: Boolean): StoragePlan =
-    if (migrationStarted || migrated || storageReady) StoragePlan.Refuse else StoragePlan.Own
+internal fun storagePlanWithoutShared(
+    migrationStarted: Boolean,
+    migrated: Boolean,
+    storageReady: Boolean,
+    markerPending: Boolean,
+): StoragePlan =
+    if (migrationStarted || migrated || storageReady || markerPending) StoragePlan.Refuse else StoragePlan.Own
 
 /** Where [migrateKeychain] records a migration that is not verified yet. */
 internal fun migrationMarkerPath(stateDir: String) = "$stateDir/.keychain-migration-pending"
@@ -132,9 +137,11 @@ internal fun migrationMarkerPath(stateDir: String) = "$stateDir/.keychain-migrat
  *   it exists the migration is pending: every run completes the moves and verifies, even if nothing
  *   is left to move, and never reports "nothing to migrate".
  * - Where an item still has an old copy, the shared group's items of that kind are deleted before
- *   the move, so the old one wins: while old items exist the app has not loaded the shared store, so
- *   such a shared item is a stray (and keys with one tag but different key material would not
- *   collide). An item in several old groups is moved from its origin and the other copies deleted.
+ *   the move, so the old one wins. Such a shared item coexisting with old items (after a downgrade
+ *   to a build without the shared group, then an upgrade) is the ORIGINAL identity, and it is
+ *   deliberately replaced by the downgrade's identity (accepted ruling); while old items exist the
+ *   app has not loaded the shared store. (Keys with one tag but different key material would not
+ *   collide.) An item in several old groups is moved from its origin and the other copies deleted.
  * - Verification: if the identity is complete (deviceId, certificate whose CN is that deviceId, key),
  *   [verify] must load it from the shared group with the same deviceId and fingerprint. If it does
  *   not, or throws, every item is moved back to its origin and the marker removed

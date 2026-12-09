@@ -22,6 +22,7 @@ import com.aslan.mersal.platform.StateFileMigrationException
 import com.aslan.mersal.platform.StoragePlan
 import com.aslan.mersal.platform.isStorageReady
 import com.aslan.mersal.platform.markStorageReady
+import com.aslan.mersal.platform.migrationMarkerPath
 import com.aslan.mersal.platform.migrateToShared
 import com.aslan.mersal.platform.nwLog
 import com.aslan.mersal.platform.sharedKeychainGroup
@@ -184,6 +185,7 @@ private fun appStorage(): AppStorage {
             migrationStarted = defaults.boolForKey(MIGRATION_STARTED_KEY),
             migrated = defaults.boolForKey(MIGRATED_KEY),
             storageReady = sharedDir != null && isStorageReady(sharedDir),
+            markerPending = sharedDir != null && NSFileManager.defaultManager.fileExistsAtPath(migrationMarkerPath(sharedDir)),
         )
         return when (plan) {
             StoragePlan.Own -> {
@@ -194,7 +196,7 @@ private fun appStorage(): AppStorage {
                 nwLog("WARNING: shared storage unavailable (App Group dir: $sharedDir, keychain group: $group) after the app used it")
                 AppStorage(
                     oldDir, oldStore,
-                    "Its shared storage, which holds this device's identity and pairings, is unavailable. Reinstalling may fix it.",
+                    "Mersal's shared storage is unavailable. Update or reinstall the app (you may need to pair again).",
                 )
             }
         }

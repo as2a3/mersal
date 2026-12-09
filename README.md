@@ -108,6 +108,29 @@ Run both apps on the same Mac. The simulator shares the Mac's network, so Bonjou
      The sheet closes, the desktop shows the transfer as failed or cancelled, and no `.part` file is left behind.
    - [ ] Quit the desktop app (or unpair it) and share again: the sheet shows "No paired devices nearby. Pair
      devices in the Mersal app first."; Cancel closes it.
+   - [ ] Send from the extension, tap Cancel mid-send; in a second run swipe the sheet down mid-send. Both close
+     the sheet and leave no `.part` file on the desktop.
+   - [ ] Fresh install, open the share sheet BEFORE launching Mersal: the sheet says "Open Mersal to finish setup."
+10. Save to Photos (received files on the iPhone):
+   - [ ] Receive a photo and a video from the desktop, then "Save to Photos". The first time shows the add-only
+     Photos prompt with the planned text; afterwards the app shows "Saved to Photos".
+   - [ ] Deny the prompt (or revoke it in Settings) and try again: "Allow Mersal to add to Photos in Settings".
+11. Real device (set `TEAM_ID`):
+   - [ ] App Group and keychain group provisioning work for both the app and the extension (the app finishes
+     setup and the extension lists paired devices).
+   - [ ] The extension's own Local Network prompt appears and, once allowed, devices are found.
+   - [ ] Share a large video (~1 GB): the extension stays under its ~120 MB memory cap (no jetsam kill) and the
+     file arrives.
+12. Upgrade migration:
+   - [ ] Install a pre-branch build, pair with the desktop, then install this build over it: peers see the same
+     device ID and the existing pairing works without re-pairing.
+
+Notes:
+- `group.com.aslan.mersal` is globally unique per team. Another developer must change the App Group id (both
+  entitlements files and the constant in `SharedContainer.kt`) for device builds.
+- Accepted downgrade-then-upgrade behaviour: if a build without the shared keychain group is installed over this
+  one and later upgraded again, the identity the downgraded build created replaces the original shared identity
+  (peers may need to re-pair).
 
 ---
 

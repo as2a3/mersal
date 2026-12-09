@@ -31,7 +31,7 @@ final class ShareViewController: UIViewController, UIAdaptivePresentationControl
     }
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-        model.finish(sent: false)
+        model.finish(sent: model.phase == .done)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
