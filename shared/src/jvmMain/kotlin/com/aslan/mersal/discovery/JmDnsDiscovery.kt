@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 
 class JmDnsDiscovery(private val bindAddress: InetAddress? = null) : Discovery {
@@ -21,57 +20,82 @@ class JmDnsDiscovery(private val bindAddress: InetAddress? = null) : Discovery {
     private var jmdns: JmDNS? = null
     private var listener: ServiceListener? = null
     private var registered: ServiceInfo? = null
+    private var generation = 0
     private val instanceToId = HashMap<String, String>()
 
     override suspend fun start(self: Advert) {
-        synchronized(lock) {
+        val gen = synchronized(lock) {
             check(jmdns == null) { "Discovery already started" }
+            ++generation
         }
         withContext(Dispatchers.IO) {
             val dns = if (bindAddress != null) JmDNS.create(bindAddress) else JmDNS.create()
-            val instance = "${self.name} (${self.deviceId.take(8)})"
-            val info = ServiceInfo.create(SERVICE_TYPE, instance, self.port, 0, 0, self.toTxt())
-            val l = object : ServiceListener {
-                override fun serviceAdded(event: ServiceEvent) {
-                    dns.requestServiceInfo(event.type, event.name, true)
-                }
+            var l: ServiceListener? = null
+            var info: ServiceInfo? = null
+            try {
+                info = ServiceInfo.create(
+                    SERVICE_TYPE, serviceInstanceName(self.name, self.deviceId), self.port, 0, 0, self.toTxt(),
+                )
+                l = object : ServiceListener {
+                    override fun serviceAdded(event: ServiceEvent) {
+                        if (synchronized(lock) { generation == gen && jmdns != null }) {
+                            dns.requestServiceInfo(event.type, event.name, true)
+                        }
+                    }
 
-                override fun serviceRemoved(event: ServiceEvent) {
-                    val id = synchronized(lock) { instanceToId.remove(event.name) } ?: return
-                    _peers.update { list -> list.filterNot { it.advert.deviceId == id } }
-                }
+                    override fun serviceRemoved(event: ServiceEvent) {
+                        synchronized(lock) {
+                            if (generation != gen) return
+                            val id = instanceToId.remove(event.name) ?: return
+                            if (instanceToId.containsValue(id)) return
+                            _peers.value = _peers.value.filterNot { it.advert.deviceId == id }
+                        }
+                    }
 
-                override fun serviceResolved(event: ServiceEvent) {
-                    val si = event.info
-                    val txt = si.propertyNames.toList().associateWith { si.getPropertyString(it) ?: "" }
-                    val advert = Advert.fromTxt(txt, si.port) ?: return
-                    if (advert.deviceId == self.deviceId) return
-                    val addrs = si.inetAddresses
-                    val host = (addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull())
-                        ?.hostAddress ?: return
-                    synchronized(lock) { instanceToId[event.name] = advert.deviceId }
-                    val peer = PeerEndpoint(advert, host)
-                    _peers.update { list -> list.filterNot { it.advert.deviceId == advert.deviceId } + peer }
+                    override fun serviceResolved(event: ServiceEvent) {
+                        val si = event.info
+                        val txt = si.propertyNames.toList().associateWith { si.getPropertyString(it) ?: "" }
+                        val advert = Advert.fromTxt(txt, si.port) ?: return
+                        if (advert.deviceId == self.deviceId) return
+                        val addrs = si.inetAddresses
+                        val host = (addrs.firstOrNull { it is Inet4Address } ?: addrs.firstOrNull())
+                            ?.hostAddress ?: return
+                        synchronized(lock) {
+                            if (generation != gen || jmdns == null) return
+                            instanceToId[event.name] = advert.deviceId
+                            _peers.value = _peers.value.upsert(PeerEndpoint(advert, host))
+                        }
+                    }
                 }
-            }
-            synchronized(lock) {
-                if (jmdns != null) {
-                    quietly { dns.close() }
-                    throw IllegalStateException("Discovery already started")
+                synchronized(lock) {
+                    check(generation == gen && jmdns == null) { "Discovery already started" }
+                    jmdns = dns
+                    listener = l
+                    registered = info
                 }
-                jmdns = dns
-                listener = l
-                registered = info
+                dns.registerService(info)
+                dns.addServiceListener(SERVICE_TYPE, l)
+            } catch (t: Throwable) {
+                synchronized(lock) {
+                    if (jmdns === dns) {
+                        jmdns = null; listener = null; registered = null; instanceToId.clear()
+                    }
+                }
+                quietly { if (l != null) dns.removeServiceListener(SERVICE_TYPE, l) }
+                quietly { if (info != null) dns.unregisterService(info) }
+                quietly { dns.close() }
+                _peers.value = emptyList()
+                throw t
             }
-            dns.registerService(info)
-            dns.addServiceListener(SERVICE_TYPE, l)
         }
     }
 
     override suspend fun stop() {
         val (dns, l, info) = synchronized(lock) {
             Triple(jmdns, listener, registered).also {
+                generation++
                 jmdns = null; listener = null; registered = null; instanceToId.clear()
+                _peers.value = emptyList()
             }
         }
         if (dns != null) {
@@ -81,7 +105,6 @@ class JmDnsDiscovery(private val bindAddress: InetAddress? = null) : Discovery {
                 quietly { dns.close() }
             }
         }
-        _peers.value = emptyList()
     }
 }
 
