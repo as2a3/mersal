@@ -87,9 +87,11 @@ import kotlin.time.Duration.Companion.seconds
  * handshake) and [SecureConnection.peerDeviceId] (its CN). Incoming connections obey [limits].
  *
  * Known divergence from the JVM transport: connection slots (caps) are freed as soon as a handler
- * returns or a handshake fails, but the OS-level flow lingers. After [SecureConnection.close] the
- * underlying nw_connection stays up to 2 s (graceful close: flush, FIN, wait for the peer's EOF),
- * and after a failed TLS handshake Network.framework sends the peer its FIN only ~10 s later.
+ * returns or a handshake fails, but the OS-level flow can linger. A client closing within
+ * 250 ms of connecting, before it has received anything, holds its close that long so its TLS
+ * handshake flight is not discarded (see NwFrameChannel.close); a peer that never sends us EOF
+ * keeps our side's flow up to 2 s; and after a failed TLS handshake Network.framework sends the
+ * peer its FIN only ~10 s later.
  */
 @OptIn(ExperimentalForeignApi::class)
 class IosTlsTransport internal constructor(
@@ -126,7 +128,11 @@ class IosTlsTransport internal constructor(
     override suspend fun connect(host: String, port: Int): SecureConnection {
         val connection = nw_connection_create(nw_endpoint_create_host(host, port.toString()), tlsParameters(server = false))
             ?: throw IOException("nw_connection_create($host:$port) failed")
-        return establish(connection, limits, CONNECT_TIMEOUT)
+        return try {
+            establish(connection, limits, CONNECT_TIMEOUT, isServer = false)
+        } catch (e: IOException) {
+            throw IOException("connect($host:$port): ${e.message}", e)
+        }
     }
 
     /**
@@ -180,7 +186,12 @@ private val HANDSHAKE_TIMEOUT = 10.seconds
  * cancelled; failures surface as [IOException].
  */
 @OptIn(ExperimentalForeignApi::class)
-private suspend fun establish(connection: nw_connection_t, limits: ConnectionLimits, timeout: Duration): NwFrameChannel {
+private suspend fun establish(
+    connection: nw_connection_t,
+    limits: ConnectionLimits,
+    timeout: Duration,
+    isServer: Boolean,
+): NwFrameChannel {
     val ready = CompletableDeferred<Unit>()
     nw_connection_set_queue(connection, dispatch_queue_create("com.aslan.mersal.tls.connection", null))
     nw_connection_set_state_changed_handler(connection) { state, error ->
@@ -218,6 +229,8 @@ private suspend fun establish(connection: nw_connection_t, limits: ConnectionLim
             remoteAddress = remoteAddressOf(connection),
             negotiatedTlsVersion = sec_protocol_metadata_get_negotiated_tls_protocol_version(tls),
             limits = limits,
+            // A server is ready only after it received the client's whole flight; see NwFrameChannel.close.
+            handshakeConfirmed = isServer,
         )
     } catch (e: Throwable) {
         nw_connection_cancel(connection)
@@ -315,7 +328,7 @@ class IosListener internal constructor(
 
     private suspend fun serve(connection: nw_connection_t) {
         val channel = try {
-            establish(connection, limits, HANDSHAKE_TIMEOUT)
+            establish(connection, limits, HANDSHAKE_TIMEOUT, isServer = true)
         } catch (e: IOException) {
             return // Not a valid TLS peer; drop it and keep accepting.
         }

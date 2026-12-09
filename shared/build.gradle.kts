@@ -21,8 +21,8 @@ kotlin {
             isStatic = true
         }
         // Inline Objective-C shim over Network.framework (no library); see the .def for why.
-        iosTarget.compilations.getByName("main").cinterops.create("nwreceive") {
-            definitionFile.set(file("src/nativeInterop/cinterop/nwreceive.def"))
+        iosTarget.compilations.getByName("main").cinterops.create("nwshim") {
+            definitionFile.set(file("src/nativeInterop/cinterop/nwshim.def"))
         }
     }
     // The simulator only grants Keychain access to a test binary that embeds a

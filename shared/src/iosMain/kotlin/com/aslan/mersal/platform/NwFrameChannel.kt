@@ -7,6 +7,7 @@ import com.aslan.mersal.protocol.FrameType
 import com.aslan.mersal.protocol.MAX_PAYLOAD
 import com.aslan.mersal.protocol.ProtocolException
 import com.aslan.mersal.platform.nw.mersal_nw_connection_receive
+import com.aslan.mersal.platform.nw.mersal_nw_connection_send_final
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
@@ -23,7 +24,6 @@ import platform.Network.nw_connection_cancel
 import platform.Network.nw_connection_send
 import platform.Network.nw_connection_t
 import platform.Network.nw_content_context_create
-import platform.Network.nw_content_context_set_is_final
 import platform.Network.nw_content_context_t
 import platform.Network.nw_error_get_error_code
 import platform.Network.nw_error_get_error_domain
@@ -42,6 +42,8 @@ import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /** A send or receive made no progress within its limit; the connection has been closed. */
 class TransportTimeoutException(message: String) : IOException(message)
@@ -67,7 +69,15 @@ internal class NwFrameChannel(
     /** Negotiated TLS version, a `tls_protocol_version_t` value (0x0304 = TLS 1.3). */
     val negotiatedTlsVersion: UShort,
     private val limits: ConnectionLimits = ConnectionLimits(),
+    /**
+     * True once our whole TLS handshake flight is known to have reached the peer: from the start
+     * on the server (it is ready only after the client's Finished), and on the client from the
+     * first application data received (the server sends only once it is ready).
+     */
+    handshakeConfirmed: Boolean = false,
 ) : SecureConnection {
+    private val readyAt = TimeSource.Monotonic.markNow()
+    private val confirmed = AtomicBoolean(handshakeConfirmed)
     private val sendMutex = Mutex()
     private val closed = AtomicBoolean(false)
 
@@ -157,12 +167,14 @@ internal class NwFrameChannel(
         pendingRead.store(result)
         try {
             if (closed.load()) return ReadResult.Closed // close() may have missed the store above
-            // Not nw_connection_receive itself: see nwreceive.def.
+            // Not nw_connection_receive itself: see nwshim.def.
             mersal_nw_connection_receive(connection, 1u, max.convert()) { content, isComplete, error ->
                 result.complete(
                     when {
-                        content != null && dispatch_data_get_size(content) > 0u ->
+                        content != null && dispatch_data_get_size(content) > 0u -> {
+                            confirmed.store(true)
                             ReadResult.Data(content.toByteArray(), isComplete)
+                        }
                         error != null -> ReadResult.Failed(error.describe())
                         isComplete -> ReadResult.Eof
                         else -> ReadResult.Failed("empty receive")
@@ -209,24 +221,34 @@ internal class NwFrameChannel(
     private class Box<T>(val value: T)
 
     /**
-     * Closes like the JVM's SSLSocket.close(): queued data is flushed and the peer gets close_notify
-     * and FIN, so it reads EOF rather than a reset or a failed handshake. An immediate
-     * nw_connection_cancel drops what TLS still has queued (observed: even the client's handshake
-     * flight, so the server failed with errSSLClosedNoNotify), even after a final send completes.
-     * So this is a lingering close: finish our write side, discard input until the peer's EOF, then
-     * cancel; [GRACEFUL_CLOSE_MS] bounds the wait. Pending reads and writes complete at once.
+     * Closes like the JVM's SSLSocket.close(): what we sent is delivered, then the peer's pending
+     * read returns EOF promptly. Pending reads and writes complete at once.
+     *
+     * Network.framework sends close_notify + FIN only when the connection is cancelled; a final
+     * send (even NW_CONNECTION_FINAL_MESSAGE_CONTEXT) does not half-close a TLS stream. So we send
+     * final (flushing what we queued) and cancel once that completes. One exception: a TLS 1.3
+     * client reports ready before its own flight (Certificate, CertificateVerify, Finished) is on
+     * the wire, and a cancel then discards it, so the server fails with errSSLClosedNoNotify.
+     * Until the handshake is [confirmed], the cancel therefore waits until [HANDSHAKE_SETTLE_MS]
+     * after ready. As safety nets, the peer's EOF (drained) also triggers the cancel, and
+     * [GRACEFUL_CLOSE_MS] after close it is cancelled regardless.
      */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         pendingRead.load()?.complete(ReadResult.Closed)
         pendingWrite.load()?.complete("connection closed")
         val connection = connection
-        nw_connection_send(connection, null, finalContext(), true) { _ -> }
-        drainThenCancel(connection)
-        dispatch_after(
-            dispatch_time(DISPATCH_TIME_NOW, GRACEFUL_CLOSE_MS * NSEC_PER_MSEC.toLong()),
-            dispatch_get_global_queue(0, 0u), // DISPATCH_QUEUE_PRIORITY_DEFAULT
-        ) { nw_connection_cancel(connection) }
+        val cancelSafely = {
+            val wait = HANDSHAKE_SETTLE_MS.milliseconds - readyAt.elapsedNow()
+            if (confirmed.load() || !wait.isPositive()) {
+                nw_connection_cancel(connection)
+            } else {
+                cancelAfter(connection, wait.inWholeMilliseconds)
+            }
+        }
+        mersal_nw_connection_send_final(connection) { _ -> cancelSafely() } // see nwshim.def
+        drainThenCancel(connection, cancelSafely)
+        cancelAfter(connection, GRACEFUL_CLOSE_MS)
     }
 
     private sealed interface ReadResult {
@@ -239,6 +261,7 @@ internal class NwFrameChannel(
     private companion object {
         const val HEADER_SIZE = 5
         const val GRACEFUL_CLOSE_MS = 2_000L
+        const val HANDSHAKE_SETTLE_MS = 250L
     }
 }
 
@@ -258,25 +281,29 @@ internal fun dispatch_data_t.toByteArray(): ByteArray {
 
 /**
  * A plain (non-final) content context for one send on a TCP stream: it does not close the stream.
- * Equivalent to NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, which Kotlin/Native cannot read: its getter
+ * Stands in for NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, which Kotlin/Native cannot read: its getter
  * aborts with "Converting Obj-C blocks with non-reference-typed return value to kotlin.Any".
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun streamContext(): nw_content_context_t =
     nw_content_context_create("mersal.send") ?: throw IOException("nw_content_context_create failed")
 
-/** Discards incoming data until the peer's EOF or an error, then cancels [connection]. */
+/** Discards incoming data until the peer's EOF or an error, then runs [cancel]. */
 @OptIn(ExperimentalForeignApi::class)
-private fun drainThenCancel(connection: nw_connection_t) {
+private fun drainThenCancel(connection: nw_connection_t, cancel: () -> Unit) {
     mersal_nw_connection_receive(connection, 1u, 65536u) { _, isComplete, error ->
-        if (isComplete || error != null) nw_connection_cancel(connection) else drainThenCancel(connection)
+        if (isComplete || error != null) cancel() else drainThenCancel(connection, cancel)
     }
 }
 
-/** A content context that marks the end of our stream: sent complete, it closes the write side. */
+/** Cancels [connection] after [delayMs] (cancelling twice is harmless). */
 @OptIn(ExperimentalForeignApi::class)
-private fun finalContext(): nw_content_context_t =
-    streamContext().also { nw_content_context_set_is_final(it, true) }
+private fun cancelAfter(connection: nw_connection_t, delayMs: Long) {
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, delayMs * NSEC_PER_MSEC.toLong()),
+        dispatch_get_global_queue(0, 0u), // DISPATCH_QUEUE_PRIORITY_DEFAULT
+    ) { nw_connection_cancel(connection) }
+}
 
 /** A new dispatch_data_t holding a copy of these bytes (the default destructor copies). */
 @OptIn(ExperimentalForeignApi::class)

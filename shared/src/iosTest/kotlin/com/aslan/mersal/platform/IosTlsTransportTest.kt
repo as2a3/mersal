@@ -58,6 +58,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** Ports of the JVM TlsTransportTest cases to the Network.framework transport. */
 class IosTlsTransportTest {
@@ -160,6 +161,47 @@ class IosTlsTransportTest {
         }
     }
 
+    /**
+     * A close reaches a peer blocked in receive() promptly as EOF (TLS close_notify + FIN), in both
+     * directions: the client closing, and the server handler returning.
+     */
+    @Test
+    fun closeIsSeenPromptlyAsEof() = tlsTest("closeIsSeenPromptlyAsEof") { (a, b) ->
+        val limit = 500.milliseconds
+        // Client closes; the server's pending receive returns null.
+        val serverWaiting = CompletableDeferred<Unit>()
+        val serverSawEof = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
+        IosTlsTransport(a).listen { conn ->
+            serverWaiting.complete(Unit)
+            val frame = conn.receive()
+            serverSawEof.complete(TimeSource.Monotonic.markNow())
+            assertNull(frame)
+        }.use { listener ->
+            val client = IosTlsTransport(b).connect("127.0.0.1", listener.port)
+            serverWaiting.await()
+            delay(100) // let the server block in receive()
+            val closedAt = TimeSource.Monotonic.markNow()
+            client.close()
+            val elapsed = serverSawEof.await() - closedAt
+            assertTrue(elapsed < limit, "server saw EOF ${elapsed} after the client's close")
+        }
+        // Server handler returns; the client's pending receive returns null.
+        val release = CompletableDeferred<Unit>()
+        val handlerReturnedAt = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
+        IosTlsTransport(a).listen {
+            release.await()
+            handlerReturnedAt.complete(TimeSource.Monotonic.markNow())
+        }.use { listener ->
+            IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
+                val eof = async { client.receive().also { assertNull(it) }; TimeSource.Monotonic.markNow() }
+                delay(100) // let the client block in receive()
+                release.complete(Unit)
+                val elapsed = eof.await() - handlerReturnedAt.await()
+                assertTrue(elapsed < limit, "client saw EOF ${elapsed} after the server handler returned")
+            }
+        }
+    }
+
     /** Closing when the handler returns flushes what it sent last: the peer gets it, then EOF. */
     @Test
     fun lastFrameBeforeCloseIsDelivered() = tlsTest("lastFrameBeforeCloseIsDelivered") { (a, b) ->
@@ -222,6 +264,8 @@ class IosTlsTransportTest {
             assertFailsWith<IOException> { legacy.connect("127.0.0.1", listener.port).close() }
             delay(300)
             assertTrue(served.tryReceive().isFailure, "handler must not run for a TLS 1.2 client")
+            // The rejection leaves the listener intact: a TLS 1.3 client is served right after.
+            IosTlsTransport(b).connect("127.0.0.1", listener.port).use { served.receive() }
         }
     }
 
