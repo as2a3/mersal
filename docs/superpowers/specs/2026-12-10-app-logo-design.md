@@ -20,7 +20,7 @@ Give Mersal its own logo, matching the Dusk theme, and use it as the app icon on
 - 1024 canvas, rounded-square deep-navy plate: radial gradient #1A2542 (top) → #0B1020.
 - Strokes 92 px wide, round caps and joins, linear gradient #2DD4BF (bottom-left) → #38BDF8 (top-right):
   left leg + first diagonal + rising diagonal ending in an arrowhead at top-right; a separate
-  short right leg below the arrow. Geometry as in `art/logo/mersal-logo.svg`.
+  short right leg below the arrow. Geometry as in `art/logo/mersal-icon.svg`.
 - Known trade-off (raised with the user, accepted): the up-right arrow can also read as a "growth" chart.
 
 ## Per platform
