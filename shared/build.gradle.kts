@@ -20,6 +20,10 @@ kotlin {
             baseName = "Shared"
             isStatic = true
         }
+        // Inline Objective-C shim over Network.framework (no library); see the .def for why.
+        iosTarget.compilations.getByName("main").cinterops.create("nwreceive") {
+            definitionFile.set(file("src/nativeInterop/cinterop/nwreceive.def"))
+        }
     }
     // The simulator only grants Keychain access to a test binary that embeds a
     // keychain-access-groups entitlement (__TEXT,__entitlements, as Xcode does for simulator
@@ -44,6 +48,11 @@ kotlin {
     // into the regular simulator instance instead, booting it first if needed.
     tasks.withType<KotlinNativeSimulatorTest>().configureEach {
         standalone.set(false)
+        // Keychain tests fail when the Keychain is unavailable unless this opt-out is set; simctl
+        // only forwards SIMCTL_CHILD_-prefixed variables to the test process.
+        System.getenv("MERSAL_ALLOW_KEYCHAIN_SKIP")?.let {
+            environment("SIMCTL_CHILD_MERSAL_ALLOW_KEYCHAIN_SKIP", it, tracked = false)
+        }
         val simulator = device
         doFirst {
             val process = ProcessBuilder("xcrun", "simctl", "bootstatus", simulator.get(), "-b")

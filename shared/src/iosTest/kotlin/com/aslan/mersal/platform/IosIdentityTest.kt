@@ -1,11 +1,10 @@
 package com.aslan.mersal.platform
 
 import com.aslan.mersal.protocol.Fingerprint
-import com.aslan.mersal.protocol.toHex
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -35,7 +34,6 @@ import platform.Security.SecKeyRef
 import platform.Security.SecKeyRefVar
 import platform.Security.SecKeyVerifySignature
 import platform.Security.errSecMissingEntitlement
-import platform.Security.errSecNotAvailable
 import platform.Security.kSecAttrAccessible
 import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 import platform.Security.kSecAttrAccount
@@ -52,27 +50,16 @@ import platform.Security.kSecReturnAttributes
 @OptIn(ExperimentalForeignApi::class)
 class IosIdentityTest {
 
-    /** Runs [block] against a store with a unique service, deleting its items afterwards. */
-    private fun withStore(name: String, block: (KeychainKeyStore) -> Unit) {
-        val store = KeychainKeyStore(service = "com.aslan.mersal.test.${Random.nextBytes(8).toHex()}")
-        try {
-            block(store)
-        } catch (e: KeychainException) {
-            if (e.status == errSecMissingEntitlement || e.status == errSecNotAvailable) {
-                println(
-                    "SKIPPED IosIdentityTest.$name: Keychain unavailable in this test binary " +
-                        "(OSStatus ${e.status}). The simulator test binary needs the embedded " +
-                        "keychain-access-groups entitlement and an ad-hoc signature.",
-                )
-                return
-            }
-            throw e
-        } finally {
-            try {
-                store.deleteAll()
-            } catch (_: KeychainException) {
-                // Keychain unavailable: nothing was stored.
-            }
+    private fun withStore(name: String, block: (KeychainKeyStore) -> Unit) =
+        withKeychainStores("IosIdentityTest.$name") { block(it.single()) }
+
+    @Test
+    fun keychainUnavailableFailsUnlessOptedOut() {
+        val unavailable = { _: List<KeychainKeyStore> -> throw KeychainException(errSecMissingEntitlement, "SecItemAdd") }
+        if (keychainSkipAllowed()) {
+            withKeychainStores("opted-out", block = unavailable) // reported as a skip
+        } else {
+            assertFailsWith<AssertionError> { withKeychainStores("not-opted-out", block = unavailable) }
         }
     }
 
@@ -114,10 +101,15 @@ class IosIdentityTest {
             // The certificate's self-signature over its TBS verifies with its own public key.
             assertTrue(verify(certKey, parts.tbs, parts.signature), "cert self-signature must verify")
             // The identity's private key matches the certificate's public key.
-            val privateKey = memScoped {
-                val out = alloc<SecKeyRefVar>()
-                assertEquals(0, SecIdentityCopyPrivateKey(id.identity, out.ptr))
-                assertNotNull(out.value)
+            val identityRef = id.retainedIdentity()
+            val privateKey = try {
+                memScoped {
+                    val out = alloc<SecKeyRefVar>()
+                    assertEquals(0, SecIdentityCopyPrivateKey(identityRef, out.ptr))
+                    assertNotNull(out.value)
+                }
+            } finally {
+                CFRelease(identityRef)
             }
             try {
                 val identityPublic = assertNotNull(SecKeyCopyPublicKey(privateKey))

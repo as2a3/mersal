@@ -19,6 +19,7 @@ import platform.CoreFoundation.CFErrorGetCode
 import platform.CoreFoundation.CFErrorRef
 import platform.CoreFoundation.CFErrorRefVar
 import platform.CoreFoundation.CFRelease
+import platform.CoreFoundation.CFRetain
 import platform.Security.SecIdentityRef
 import platform.Security.SecKeyCopyExternalRepresentation
 import platform.Security.SecKeyCopyPublicKey
@@ -32,22 +33,30 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * This device's long-lived identity on iOS: [deviceId], its self-signed certificate (CN = deviceId)
- * and the Keychain-backed [identity] (certificate + private key) used for TLS.
+ * and the Keychain-backed SecIdentity (certificate + private key) used for TLS.
  *
  * Ownership: the constructor takes over one +1 reference to [identity] and releases it when this
- * object becomes unreachable. Borrowers must keep this [IosIdentity] reachable while using the ref,
- * or CFRetain it themselves (`sec_identity_create` retains it, so passing it there is safe).
+ * object becomes unreachable. The reference is never handed out borrowed: [retainedIdentity] gives
+ * callers their own +1 reference, taken while this object is provably reachable.
  */
 @OptIn(ExperimentalForeignApi::class, ExperimentalNativeApi::class)
-class IosIdentity(
+class IosIdentity internal constructor(
     val deviceId: String,
     val certificateDer: ByteArray,
-    internal val identity: SecIdentityRef,
+    private val identity: SecIdentityRef,
 ) {
     val fingerprint: Fingerprint = Fingerprint.ofDer(certificateDer)
 
     @Suppress("unused") // held only for its release side effect
     private val cleaner = createCleaner(identity) { CFRelease(it) }
+
+    /**
+     * Returns a new +1 reference to the SecIdentity; the caller must CFRelease it. Safe to use after
+     * this object becomes unreachable, unlike a borrowed reference.
+     */
+    internal fun retainedIdentity(): SecIdentityRef =
+        // `this` is a live root of this frame, so the cleaner cannot release the ref mid-call.
+        CFRetain(identity)?.reinterpret() ?: throw KeychainException(-1, "CFRetain(SecIdentity)")
 }
 
 private const val VALIDITY_YEARS = 20
