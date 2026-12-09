@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
+import platform.Security.tls_protocol_version_TLSv12
 import platform.Security.tls_protocol_version_TLSv13
 import platform.posix.AF_INET
 import platform.posix.ECONNRESET
@@ -191,8 +192,36 @@ class IosTlsTransportTest {
             assertTrue(plainTcpGarbageIsDropped(listener.port), "server must close a non-TLS peer")
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
                 assertEquals(b.fingerprint, served.await())
-                assertNotEquals(client.peerFingerprint, b.fingerprint)
+                assertEquals(a.fingerprint, client.peerFingerprint)
             }
+        }
+    }
+
+    /** The server requires a client certificate: a client without one is refused before any handler. */
+    @Test
+    fun clientWithoutIdentityIsRejected() = tlsTest("clientWithoutIdentityIsRejected", count = 1) { (a) ->
+        val served = Channel<Unit>(Channel.UNLIMITED)
+        IosTlsTransport(a).listen { served.send(Unit) }.use { listener ->
+            val anonymous = IosTlsTransport(identity = null, limits = ConnectionLimits(), maxTlsVersion = tls_protocol_version_TLSv13)
+            assertFailsWith<IOException> {
+                // Under TLS 1.3 the client may report ready before the server rejects it; then the
+                // rejection shows up as EOF/failure on the first read.
+                anonymous.connect("127.0.0.1", listener.port).use { conn -> conn.receive() ?: throw IOException("EOF") }
+            }
+            delay(300)
+            assertTrue(served.tryReceive().isFailure, "handler must not run for an unauthenticated client")
+        }
+    }
+
+    /** TLS 1.3 only: a client capped at TLS 1.2 fails the handshake and no handler runs. */
+    @Test
+    fun tls12ClientIsRejected() = tlsTest("tls12ClientIsRejected") { (a, b) ->
+        val served = Channel<Unit>(Channel.UNLIMITED)
+        IosTlsTransport(a).listen { served.send(Unit) }.use { listener ->
+            val legacy = IosTlsTransport(identity = b, limits = ConnectionLimits(), maxTlsVersion = tls_protocol_version_TLSv12)
+            assertFailsWith<IOException> { legacy.connect("127.0.0.1", listener.port).close() }
+            delay(300)
+            assertTrue(served.tryReceive().isFailure, "handler must not run for a TLS 1.2 client")
         }
     }
 

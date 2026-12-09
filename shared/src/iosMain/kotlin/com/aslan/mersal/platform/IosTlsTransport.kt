@@ -85,17 +85,28 @@ import kotlin.time.Duration.Companion.seconds
  * `TlsTransport`. The TLS layer accepts any peer certificate; callers enforce trust using
  * [SecureConnection.peerFingerprint] (SHA-256 of the leaf the peer presented in this connection's
  * handshake) and [SecureConnection.peerDeviceId] (its CN). Incoming connections obey [limits].
+ *
+ * Known divergence from the JVM transport: connection slots (caps) are freed as soon as a handler
+ * returns or a handshake fails, but the OS-level flow lingers. After [SecureConnection.close] the
+ * underlying nw_connection stays up to 2 s (graceful close: flush, FIN, wait for the peer's EOF),
+ * and after a failed TLS handshake Network.framework sends the peer its FIN only ~10 s later.
  */
 @OptIn(ExperimentalForeignApi::class)
-class IosTlsTransport(
-    private val identity: IosIdentity,
-    private val limits: ConnectionLimits = ConnectionLimits(),
+class IosTlsTransport internal constructor(
+    /** Null only in tests: a client that presents no certificate. */
+    private val identity: IosIdentity?,
+    private val limits: ConnectionLimits,
+    /** Highest TLS version offered; below TLS 1.3 only in tests (min is lowered to match). */
+    private val maxTlsVersion: UShort,
 ) : SecureTransport {
-    override val localFingerprint: Fingerprint get() = identity.fingerprint
+    constructor(identity: IosIdentity, limits: ConnectionLimits = ConnectionLimits()) :
+        this(identity, limits, tls_protocol_version_TLSv13)
+
+    override val localFingerprint: Fingerprint get() = checkNotNull(identity) { "no local identity" }.fingerprint
 
     /** Our identity for TLS; `sec_identity_create` retains the SecIdentity it is given. */
     private val secIdentity: sec_identity_t by lazy {
-        val ref = identity.retainedIdentity()
+        val ref = identity?.retainedIdentity() ?: return@lazy null
         try {
             sec_identity_create(ref) ?: throw IOException("sec_identity_create failed")
         } finally {
@@ -128,9 +139,9 @@ class IosTlsTransport(
         return nw_parameters_create_secure_tcp(
             { tlsOptions ->
                 val options = nw_tls_copy_sec_protocol_options(tlsOptions)
-                sec_protocol_options_set_min_tls_protocol_version(options, tls_protocol_version_TLSv13)
-                sec_protocol_options_set_max_tls_protocol_version(options, tls_protocol_version_TLSv13)
-                sec_protocol_options_set_local_identity(options, identity)
+                sec_protocol_options_set_min_tls_protocol_version(options, minOf(tls_protocol_version_TLSv13, maxTlsVersion))
+                sec_protocol_options_set_max_tls_protocol_version(options, maxTlsVersion)
+                if (identity != null) sec_protocol_options_set_local_identity(options, identity)
                 if (server) sec_protocol_options_set_peer_authentication_required(options, true)
                 sec_protocol_options_set_verify_block(
                     options,

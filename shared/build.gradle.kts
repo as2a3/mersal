@@ -49,9 +49,10 @@ kotlin {
     tasks.withType<KotlinNativeSimulatorTest>().configureEach {
         standalone.set(false)
         // Keychain tests fail when the Keychain is unavailable unless this opt-out is set; simctl
-        // only forwards SIMCTL_CHILD_-prefixed variables to the test process.
+        // only forwards SIMCTL_CHILD_-prefixed variables to the test process. Tracked, so a run with
+        // the opt-out is never reused (up-to-date / build cache) for a run without it.
         System.getenv("MERSAL_ALLOW_KEYCHAIN_SKIP")?.let {
-            environment("SIMCTL_CHILD_MERSAL_ALLOW_KEYCHAIN_SKIP", it, tracked = false)
+            environment("SIMCTL_CHILD_MERSAL_ALLOW_KEYCHAIN_SKIP", it, tracked = true)
         }
         val simulator = device
         doFirst {
