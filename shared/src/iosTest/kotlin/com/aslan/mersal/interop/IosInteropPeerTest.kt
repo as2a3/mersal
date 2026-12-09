@@ -110,9 +110,16 @@ class IosInteropPeerTest {
                         assertEquals(ReceivedItem.Text("hello from jvm"), received[1].item)
                         log("RESULT jvm->ios receive OK")
 
-                        // Bonjour (informational): did NWBrowser see the JVM's JmDNS advert?
+                        // Bonjour (informational): did NWBrowser see the JVM's dns-sd advert? Expected "no" here:
+                        // NwDiscovery lists a peer only after a TCP connect to the advertised (LAN) address
+                        // succeeds, and the JVM node listens on 127.0.0.1 only. With the JVM node on all
+                        // interfaces it is seen (checked by hand, 2026-12-10), as the desktop app is.
                         val seen = withTimeoutOrNull(10_000) { bonjour.peers.first { p -> p.any { it.advert.deviceId == jvmId } } }
-                        log("BONJOUR nwbrowser sees JVM advert: ${seen?.firstOrNull { it.advert.deviceId == jvmId } ?: "no"}")
+                        log(
+                            "BONJOUR nwbrowser sees JVM advert: " +
+                                (seen?.firstOrNull { it.advert.deviceId == jvmId }?.toString()
+                                    ?: "no (expected: the JVM node listens on 127.0.0.1 only, and NwDiscovery connects to resolve)"),
+                        )
 
                         SystemFileSystem.sink(Path("$dir/ios.done")).buffered().use { it.writeString("done\n") }
                         log("RESULT done")

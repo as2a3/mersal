@@ -45,8 +45,9 @@ import kotlin.test.assertIs
  * 3. This node (client) sends a file and a text to the iOS node (server).
  * 4. iOS writes `ios.done`; this node then stays up [HOLD_ENV] seconds (default 0) and stops.
  * Discovery is the macOS desktop app's: [DnsSdDiscovery] (the system Bonjour daemon, via dns-sd).
- * Whether it sees the iOS advert is reported but does not fail the run (it does, though the iOS
- * node listens on 127.0.0.1 only).
+ * Whether it sees the iOS advert is reported but does not fail the run (it usually does, though the
+ * iOS node listens on 127.0.0.1 only: dns-sd resolves without connecting). The reverse, iOS seeing
+ * this node, reports "no" by design; see IosInteropPeerTest.
  */
 class JvmInteropPeerTest {
     @Test
