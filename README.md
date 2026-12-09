@@ -96,6 +96,18 @@ Run both apps on the same Mac. The simulator shares the Mac's network, so Bonjou
    - [ ] Restart the desktop app. Sending from iOS fails with "fingerprint mismatch"; pairing again shows
      "This will replace your existing pairing with …" on the iOS side, and after "Match" transfers work again.
    - [ ] Restore the original `identity.p12` afterwards (and re-pair).
+9. Share extension ("Mersal" in the iOS share sheet). Launch the Mersal app once first, so it finishes setting
+   up the shared storage; until then the extension says "Open Mersal to finish setup." Pair the iPhone with the
+   desktop in the app, keep the desktop app running, then:
+   - [ ] Share a photo from Photos (Share › Mersal; under "More" the first time). The paired desktop is listed; tap
+     it. Progress is shown, then a checkmark, and the sheet closes by itself after about a second. The photo
+     arrives in `~/Downloads/Mersal` under its original name.
+   - [ ] Share text (select text in Notes › Share › Mersal) and a Safari page (Share › Mersal). The text and the
+     link arrive on the desktop.
+   - [ ] Share a large video and, while it is sending, tap Cancel (and, in a second run, swipe the sheet down).
+     The sheet closes, the desktop shows the transfer as failed or cancelled, and no `.part` file is left behind.
+   - [ ] Quit the desktop app (or unpair it) and share again: the sheet shows "No paired devices nearby. Pair
+     devices in the Mersal app first."; Cancel closes it.
 
 ---
 
