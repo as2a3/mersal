@@ -44,7 +44,8 @@ private class RecordingActions : PlatformActions {
     override fun copyToClipboard(text: String) { copied += text }
     var failOpen = false
     override fun openLink(url: String) { if (failOpen) error("nope"); links += url }
-    override fun openFile(path: String) = Unit
+    override val revealFileLabel = "Show"
+    override fun revealFile(path: String) = Unit
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

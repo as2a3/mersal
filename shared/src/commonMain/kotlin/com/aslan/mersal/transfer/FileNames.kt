@@ -10,11 +10,20 @@ object FileNames {
     fun sanitize(raw: String): String {
         val last = raw.substring(raw.lastIndexOfAny(charArrayOf('/', '\\')) + 1)
         val cleaned = last
-            .filter { it.code >= 0x20 && it.code != 0x7F && it !in FORBIDDEN }
+            .filter { !isHidden(it) && it !in FORBIDDEN }
             .trim { it == ' ' || it == '.' }
         if (cleaned.isEmpty()) return FALLBACK
         return truncate(cleaned)
     }
+
+    /**
+     * Characters that are invisible or reorder text, which could disguise the real extension:
+     * C0/C1 controls and DEL, LRM/RLM (U+200E/F), bidi embeddings and overrides (U+202A-U+202E)
+     * and isolates (U+2066-U+2069).
+     */
+    private fun isHidden(c: Char): Boolean =
+        c.code < 0x20 || c.code in 0x7F..0x9F || c == '\u200E' || c == '\u200F' ||
+            c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069'
 
     fun unique(name: String, exists: (String) -> Boolean): String {
         if (!exists(name)) return name

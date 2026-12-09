@@ -321,6 +321,7 @@ class MersalNodeTest {
         }
         val prompt = b.node.incomingPrompt.awaitValue { it }
         assertEquals("Stranger", prompt.peerName)
+        assertFalse(prompt.trusted)
         assertEquals("hey", prompt.items.single().text)
         prompt.respond(true)
         val received = b.awaitEvent<NodeEvent.Received>()

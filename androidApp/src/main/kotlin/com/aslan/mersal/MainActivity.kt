@@ -98,7 +98,8 @@ private object PreviewController : NodeController {
 private object PreviewActions : PlatformActions {
     override fun copyToClipboard(text: String) = Unit
     override fun openLink(url: String) = Unit
-    override fun openFile(path: String) = Unit
+    override val revealFileLabel = "Open"
+    override fun revealFile(path: String) = Unit
 }
 
 @Preview

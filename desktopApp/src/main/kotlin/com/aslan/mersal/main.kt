@@ -30,7 +30,18 @@ private class DesktopActions : PlatformActions {
 
     override fun openLink(url: String) = Desktop.getDesktop().browse(URI(url))
 
-    override fun openFile(path: String) = Desktop.getDesktop().open(File(path))
+    /** Received files are never opened (that could execute them); only their folder is shown. */
+    override val revealFileLabel = "Show in folder"
+
+    override fun revealFile(path: String) {
+        val file = File(path)
+        val desktop = Desktop.getDesktop()
+        if (desktop.isSupported(Desktop.Action.BROWSE_FILE_DIR)) {
+            desktop.browseFileDirectory(file)
+        } else {
+            desktop.open(file.absoluteFile.parentFile)
+        }
+    }
 }
 
 private val desktopPicker = FilePicker { onPicked ->

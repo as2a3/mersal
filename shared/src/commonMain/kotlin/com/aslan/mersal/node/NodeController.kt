@@ -21,8 +21,17 @@ data class PairingPrompt(
     val replacesExisting: Boolean = false,
 )
 
-/** An offer from an untrusted sender (ASK policy). [respond] is idempotent: the first call wins. */
-data class IncomingPrompt(val peerName: String, val items: List<OfferItem>, val respond: (Boolean) -> Unit)
+/**
+ * An offer awaiting the user (ASK policy). [peerName] is the name the sender claims; [trusted] says
+ * whether its certificate is a paired one (always false today: trusted offers are not asked about).
+ * [respond] is idempotent: the first call wins.
+ */
+data class IncomingPrompt(
+    val peerName: String,
+    val items: List<OfferItem>,
+    val trusted: Boolean,
+    val respond: (Boolean) -> Unit,
+)
 
 sealed interface NodeEvent {
     data class Received(val from: String, val item: ReceivedItem) : NodeEvent

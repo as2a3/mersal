@@ -9,6 +9,15 @@ class FileNamesTest {
     @Test fun stripsWindowsPath() = assertEquals("a.txt", FileNames.sanitize("C:\\Users\\x\\a.txt"))
     @Test fun removesColon() = assertEquals("con", FileNames.sanitize("con:"))
     @Test fun removesControlChars() = assertEquals("ab.txt", FileNames.sanitize("a\u0000b\u007f.txt"))
+    @Test fun removesBidiAndInvisibleChars() {
+        // "invoice<RLO>fdp.exe" would render as "invoiceexe.pdf".
+        assertEquals("invoicefdp.exe", FileNames.sanitize("invoice\u202Efdp.exe"))
+        assertEquals("abcdefgh.txt", FileNames.sanitize("a\u202Ab\u202Bc\u202Cd\u202De\u2066f\u2067g\u2068h\u2069.txt"))
+        assertEquals("ab.txt", FileNames.sanitize("a\u200E\u200Fb.txt"))
+        assertEquals("ab.txt", FileNames.sanitize("a\u0080\u0085\u009Fb.txt"))
+        assertEquals("file", FileNames.sanitize("\u202E\u2066"))
+        assertEquals("caf\u00E9.txt", FileNames.sanitize("caf\u00E9.txt"), "printable non-ASCII is kept")
+    }
     @Test fun emptyBecomesFile() {
         assertEquals("file", FileNames.sanitize(""))
         assertEquals("file", FileNames.sanitize(" .. "))

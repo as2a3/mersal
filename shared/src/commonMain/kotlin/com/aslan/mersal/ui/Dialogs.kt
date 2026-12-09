@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.aslan.mersal.node.IncomingPrompt
 import com.aslan.mersal.node.PairingPrompt
 import com.aslan.mersal.protocol.ItemKind
+import com.aslan.mersal.protocol.OfferItem
 
 @Composable
 fun PairingDialog(prompt: PairingPrompt) {
@@ -44,12 +45,23 @@ fun PairingDialog(prompt: PairingPrompt) {
 fun IncomingDialog(prompt: IncomingPrompt) {
     AlertDialog(
         onDismissRequest = { prompt.respond(false) },
-        title = { Text("${displaySafe(prompt.peerName, 40)} wants to send") },
+        title = {
+            val who = displaySafe(prompt.peerName, 40)
+            Text(if (prompt.trusted) "$who wants to send" else "$who (Unknown device) wants to send")
+        },
         text = {
             Column {
+                if (!prompt.trusted) {
+                    Text(
+                        "This device is not paired. Its name is not verified.",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                val count = prompt.items.size
+                Text("$count item${if (count == 1) "" else "s"}, ${formatSize(totalSize(prompt.items))} in total")
                 prompt.items.take(10).forEach { item ->
                     val label = when (item.kind) {
-                        ItemKind.file -> "${displaySafe(item.name, 60)} (${formatSize(item.size)})"
+                        ItemKind.file -> "${displayFileName(item.name, 60)} (${formatSize(item.size)})"
                         ItemKind.text -> "Text: " + displaySafe(item.text ?: item.name, 60)
                         ItemKind.link -> "Link: " + displaySafe(item.text ?: item.name, 60)
                     }
@@ -82,6 +94,10 @@ fun SendTextDialog(onSend: (String) -> Unit, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
+
+/** Sum of the declared sizes, saturating instead of overflowing on absurd peer-claimed values. */
+private fun totalSize(items: List<OfferItem>): Long =
+    items.fold(0L) { acc, item -> if (acc > Long.MAX_VALUE - item.size) Long.MAX_VALUE else acc + item.size }
 
 fun formatSize(bytes: Long): String = when {
     bytes < 1024 -> "$bytes B"

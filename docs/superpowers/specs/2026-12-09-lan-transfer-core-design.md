@@ -107,7 +107,8 @@ commitment, so a forced match succeeds with probability only 1/10^4 per attempt.
 
 ## Received file names
 
-- Remove path components (both `/` and `\`). Remove control chars (< 0x20, 0x7F)
+- Remove path components (both `/` and `\`). Remove control chars (< 0x20, 0x7F,
+  C1 0x80-0x9F), bidi controls (U+202A-U+202E, U+2066-U+2069), U+200E, U+200F
   and the characters `:*?"<>|`. Trim surrounding spaces and dots.
 - If the result is empty, use `file`.
 - Truncate to 200 chars while keeping the extension.
@@ -120,8 +121,10 @@ commitment, so a forced match succeeds with probability only 1/10^4 per attempt.
 - **Home:** this device's name, plus a list of nearby devices marked Paired or New.
   Each device has a **Pair** action (New) or **Send file** and **Send text** actions (Paired).
 - **Pairing dialog:** the 4-digit code with Match and Cancel. It shows on both sides.
-- **Incoming offer dialog** (untrusted sender, ASK policy): the sender's name, the
-  items, and Accept or Decline.
+- **Incoming offer dialog** (untrusted sender, ASK policy): the sender's claimed name
+  marked "Unknown device", the item count and total size, the items, and Accept or Decline.
 - **Received list:** recent items. Files show their path. Text shows "Copied". Links
-  show an Open button.
+  show an Open button. A received file is never opened on desktop: it has a
+  "Show in folder" button; Android opens it with ACTION_VIEW (sandboxed viewers).
+- File names are shown truncated in the middle, so the real extension is always visible.
 - **Settings:** device name and policy (`ASK` | `ONLY_MY_DEVICES`).

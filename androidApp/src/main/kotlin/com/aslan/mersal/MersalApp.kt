@@ -29,7 +29,10 @@ private class AppActions(private val app: Application) : PlatformActions {
         app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    override fun openFile(path: String) {
+    /** Android viewers are sandboxed apps, so received files are opened via ACTION_VIEW. */
+    override val revealFileLabel = "Open"
+
+    override fun revealFile(path: String) {
         val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(path))
         val mime = app.contentResolver.getType(uri) ?: "*/*"
         app.startActivity(

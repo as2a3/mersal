@@ -79,7 +79,7 @@ internal class IncomingHandler(private val node: MersalNode) {
                 DirectoryFileSink(node.receiveDir),
             ) { from, offer ->
                 // Only one incoming prompt at a time: a concurrent untrusted offer is declined.
-                node.prompt(node.incomingSlot) { IncomingPrompt(from.deviceName, offer.items, it) } ?: false
+                node.prompt(node.incomingSlot) { IncomingPrompt(from.deviceName, offer.items, trusted = false, respond = it) } ?: false
             }
         } catch (e: CancellationException) {
             throw e

@@ -81,8 +81,11 @@ private fun ReceivedRow(item: ReceivedItem, vm: MersalViewModel) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         when (item) {
             is ReceivedItem.File -> {
-                Text("${displaySafe(item.name, 60)} (${formatSize(item.size)})\n${displaySafe(item.path, 120)}")
-                TextButton(onClick = { vm.openFile(item.path) }) { Text("Open") }
+                Text(
+                    "${displayFileName(item.name, 60)} (${formatSize(item.size)})\n${displayFileName(item.path, 120)}",
+                    Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.revealFile(item.path) }) { Text(vm.revealFileLabel) }
             }
             is ReceivedItem.Text -> Text("Copied: " + displaySafe(item.text, 80))
             is ReceivedItem.Link -> {

@@ -95,11 +95,14 @@ class MersalViewModel(
         }
     }
 
-    fun openFile(path: String) {
+    /** Label for [revealFile]'s button. */
+    val revealFileLabel: String get() = actions.revealFileLabel
+
+    fun revealFile(path: String) {
         try {
-            actions.openFile(path)
+            actions.revealFile(path)
         } catch (e: Exception) {
-            reportError("Couldn't open file: ${e.message ?: e::class.simpleName}")
+            reportError("Couldn't show file: ${e.message ?: e::class.simpleName}")
         }
     }
 }
