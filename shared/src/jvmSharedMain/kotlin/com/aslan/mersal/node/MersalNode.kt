@@ -12,7 +12,9 @@ import com.aslan.mersal.platform.FileTextStorage
 import com.aslan.mersal.platform.Listener
 import com.aslan.mersal.platform.SecureConnection
 import com.aslan.mersal.platform.TlsTransport
+import com.aslan.mersal.protocol.Fingerprint
 import com.aslan.mersal.protocol.ProtocolJson
+import com.aslan.mersal.protocol.capDeviceName
 import com.aslan.mersal.transfer.OutgoingItem
 import com.aslan.mersal.transfer.ReceivePolicy
 import com.aslan.mersal.transfer.TransferResult
@@ -236,7 +238,12 @@ class MersalNode(
             val result = PairingSession.runClient(
                 conn, localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
             ) { code ->
-                prompt(pairingSlot) { PairingPrompt(endpoint.advert.name, code, it) }
+                prompt(pairingSlot) {
+                    PairingPrompt(
+                        capDeviceName(endpoint.advert.name), code, it,
+                        replacesPairing(core, deviceId, conn.peerFingerprint),
+                    )
+                }
                     ?: false.also { emit(NodeEvent.Error("another pairing is in progress")) }
             }
             onPairingResult(core, result, deviceId)
@@ -252,9 +259,10 @@ class MersalNode(
             if (!core.trust.isTrusted(deviceId, conn.peerFingerprint)) {
                 return emit(NodeEvent.Error("fingerprint mismatch"))
             }
+            val peerName = trustedName(core, deviceId, conn.peerFingerprint) ?: capDeviceName(endpoint.advert.name)
             val transferId = UUID.randomUUID().toString()
             when (val result = TransferSession.send(conn, localInfo(core), items, transferId)) {
-                is TransferResult.Sent -> emit(NodeEvent.Sent(endpoint.advert.name, result.count))
+                is TransferResult.Sent -> emit(NodeEvent.Sent(peerName, result.count))
                 is TransferResult.Rejected -> emit(NodeEvent.Error("rejected: ${result.reason}"))
                 is TransferResult.Failed -> emit(NodeEvent.Error("transfer failed: ${result.reason}"))
                 is TransferResult.Received -> Unit // Not produced by send.
@@ -301,6 +309,14 @@ class MersalNode(
     internal fun emit(event: NodeEvent) {
         _events.tryEmit(event)
     }
+
+    /** The name stored at pairing if [deviceId] is trusted under [fp], else null. */
+    internal fun trustedName(core: NodeCore, deviceId: String, fp: Fingerprint): String? =
+        if (core.trust.isTrusted(deviceId, fp)) core.trust.peers.value.firstOrNull { it.deviceId == deviceId }?.name else null
+
+    /** True if [deviceId] is already trusted, but under a certificate other than [fp]. */
+    internal fun replacesPairing(core: NodeCore, deviceId: String, fp: Fingerprint): Boolean =
+        core.trust.peers.value.any { it.deviceId == deviceId } && !core.trust.isTrusted(deviceId, fp)
 
     /** Trusts the peer on success; reports failures other than the local user's own reject. */
     internal fun onPairingResult(core: NodeCore, result: PairingResult, expectedId: String) {

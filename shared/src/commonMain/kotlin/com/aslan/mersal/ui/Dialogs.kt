@@ -25,6 +25,12 @@ fun PairingDialog(prompt: PairingPrompt) {
         title = { Text("Pair with ${displaySafe(prompt.peerName, 40)}") },
         text = {
             Column {
+                if (prompt.replacesExisting) {
+                    Text(
+                        "This will replace your existing pairing with ${displaySafe(prompt.peerName, 40)}",
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Text("Check that this code matches on the other device:")
                 Text(prompt.code, style = MaterialTheme.typography.displayMedium)
             }

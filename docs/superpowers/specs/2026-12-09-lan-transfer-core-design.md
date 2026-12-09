@@ -41,6 +41,7 @@ Each frame is `type: u8`, `length: u32 big-endian`, then `payload` (`length` byt
 |------|------|---------|
 | 0x01 | HELLO | JSON `Hello` |
 | 0x02 | PAIR_CONFIRM | JSON `PairConfirm` |
+| 0x03 | PAIR_REVEAL | JSON `PairReveal` |
 | 0x10 | OFFER | JSON `Offer` |
 | 0x11 | ACCEPT | empty |
 | 0x12 | REJECT | JSON `Reject` |
@@ -53,7 +54,11 @@ Each frame is `type: u8`, `length: u32 big-endian`, then `payload` (`length` byt
 - If a decoder sees a larger declared length, an unknown type, or a truncated payload,
   it raises `ProtocolException`.
 - JSON messages:
-  - `Hello{protocolVersion:Int=1, deviceId, deviceName, platform, intent:"pair"|"transfer", nonce:String?}`, where `nonce` is base64 of 32 random bytes and is required when intent=pair.
+  - `Hello{protocolVersion:Int=1, deviceId, deviceName, platform, intent:"pair"|"transfer", nonce:String?, commit:String?}`.
+    For intent=pair the client's HELLO carries `commit` = base64(SHA-256(nonceC)) and no nonce;
+    the server's HELLO carries `nonce` = base64 of its 32 random bytes (nonceS).
+    A received `deviceName` is cut to 64 chars.
+  - `PairReveal{nonce:String}`, base64 of the client's 32-byte nonceC.
   - `PairConfirm{accepted:Boolean}`
   - `Offer{transferId, items:[OfferItem]}` with `OfferItem{name, size:Long, mime, kind:"file"|"text"|"link", text:String?}`. For text/link, the content is in `text` and `size` is its UTF-8 byte length.
   - `Reject{reason:"declined"|"untrusted"|"busy"}`
@@ -63,13 +68,25 @@ Each frame is `type: u8`, `length: u32 big-endian`, then `payload` (`length` byt
 
 ## Pairing
 
-1. The client connects and sends HELLO(intent=pair, nonceC). The server replies HELLO(intent=pair, nonceS).
-2. Both sides compute `code = u32be(SHA-256(fpC ‖ fpS ‖ nonceC ‖ nonceS)[0..4]) mod 10000`,
+1. The client connects and sends HELLO(intent=pair, commit=SHA-256(nonceC)). The server checks
+   that the commit decodes to 32 bytes (else ERROR{protocol}) and replies HELLO(intent=pair, nonceS).
+2. The client sends PAIR_REVEAL{nonceC}. The server checks SHA-256(nonceC) == commit; on a
+   mismatch it sends ERROR{protocol} and fails with "protocol". No code is computed or shown
+   before this check.
+3. Both sides compute `code = u32be(SHA-256(fpC ‖ fpS ‖ nonceC ‖ nonceS)[0..4]) mod 10000`,
    zero-padded to 4 digits. fp is the raw 32 bytes and C is always the connecting side.
-3. Each side shows the code and asks the user. Each sends PAIR_CONFIRM{accepted}.
-4. Pairing succeeds only if both accepted. Each side then stores
+4. Each side shows the code and asks the user. Each sends PAIR_CONFIRM{accepted}.
+5. Pairing succeeds only if both accepted. Each side then stores
    `TrustedPeer{deviceId, name, fingerprint}` (the fingerprint observed in TLS).
-   Re-pairing the same deviceId replaces the old entry.
+   Re-pairing the same deviceId replaces the old entry. If that deviceId is already trusted
+   under a different fingerprint, the pairing dialog warns "This will replace your existing
+   pairing with <name>".
+
+Why commit/reveal: the code has only 10^4 values. If the client sent nonceC in the clear
+before the server chose nonceS, a man in the middle could read nonceC and try about 10^4
+nonces until both victims see the same code. With the commitment the server (or a man in
+the middle) must fix nonceS before learning nonceC, and the client's nonce is bound to the
+commitment, so a forced match succeeds with probability only 1/10^4 per attempt.
 
 ## Transfer
 

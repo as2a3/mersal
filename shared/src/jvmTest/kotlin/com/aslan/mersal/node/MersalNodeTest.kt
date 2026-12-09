@@ -4,6 +4,8 @@ import com.aslan.mersal.discovery.Advert
 import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.discovery.PeerEndpoint
 import com.aslan.mersal.pairing.LocalInfo
+import com.aslan.mersal.pairing.PairingResult
+import com.aslan.mersal.pairing.PairingSession
 import com.aslan.mersal.platform.DeviceIdentity
 import com.aslan.mersal.platform.TlsTransport
 import com.aslan.mersal.platform.outgoingFile
@@ -51,6 +53,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -65,7 +68,15 @@ class MersalNodeTest {
 
     @AfterTest
     fun cleanup() {
-        runBlocking { started.forEach { runCatching { it.stop() } } }
+        runBlocking {
+            started.forEach {
+                try {
+                    it.stop()
+                } catch (e: Exception) {
+                    // Best effort; keep cleaning up.
+                }
+            }
+        }
         scope.cancel()
         root.deleteRecursively()
     }
@@ -316,6 +327,71 @@ class MersalNodeTest {
         assertEquals(NodeEvent.Received("Stranger", ReceivedItem.Text("hey")), received)
         b.node.incomingPrompt.awaitTrue { it == null }
         assertEquals(TransferResult.Sent(1), result.await())
+    }
+
+    @Test
+    fun repairUnderDifferentCertificateWarnsBeforeReplacing() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        a.meet(b)
+        val prompts = MutableStateFlow<List<PairingPrompt>>(emptyList())
+        val answers = listOf(a, b).map { n ->
+            scope.launch {
+                n.node.pairingPrompt.filterNotNull().collect { p -> prompts.update { it + p }; p.respond(true) }
+            }
+        }
+        a.node.pair(b.node.deviceId)
+        a.awaitEvent<NodeEvent.Paired>()
+        b.awaitEvent<NodeEvent.Paired>()
+        answers.forEach { it.cancel() }
+        assertTrue(prompts.value.none { it.replacesExisting }, "a first pairing replaces nothing")
+
+        // A different key claiming B's deviceId asks A to pair.
+        val forged = identityWithCn(b.node.deviceId)
+        val result = scope.async {
+            TlsTransport(forged).connect("127.0.0.1", a.node.port).use { conn ->
+                PairingSession.runClient(conn, LocalInfo(b.node.deviceId, "B", "test"), forged.fingerprint, conn.peerFingerprint) { true }
+            }
+        }
+        val prompt = a.node.pairingPrompt.awaitValue { it }
+        assertTrue(prompt.replacesExisting)
+        prompt.respond(false)
+        assertEquals(PairingResult.Failed("peer_rejected"), result.await())
+        // Re-pairing with the same certificate is not a replacement.
+        assertTrue(a.node.nearby.value.single { it.deviceId == b.node.deviceId }.paired)
+        val again = scope.async {
+            val bIdentity = DeviceIdentity.loadOrCreate(File(root, "B-data/identity.p12"), "mersal-identity-v1".toCharArray())
+            TlsTransport(bIdentity).connect("127.0.0.1", a.node.port).use { conn ->
+                PairingSession.runClient(conn, LocalInfo(b.node.deviceId, "B", "test"), bIdentity.fingerprint, conn.peerFingerprint) { true }
+            }
+        }
+        val samePrompt = a.node.pairingPrompt.awaitValue { it }
+        assertFalse(samePrompt.replacesExisting)
+        samePrompt.respond(false)
+        again.await()
+    }
+
+    @Test
+    fun peerNamesAreCappedAndTrustedSendersUseStoredName() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        pair(a, b)
+        b.node.setName("Renamed B")
+        b.node.send(a.node.deviceId, listOf(OutgoingItem.Text("hi")))
+        assertEquals("B", a.awaitEvent<NodeEvent.Received>().from)
+        assertEquals("A", b.awaitEvent<NodeEvent.Sent>().to)
+
+        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+        val stranger = LocalInfo(other.deviceId, "S".repeat(500), "test")
+        val result = scope.async {
+            TlsTransport(other).connect("127.0.0.1", a.node.port).use { conn ->
+                TransferSession.send(conn, stranger, listOf(OutgoingItem.Text("hey")), "t1")
+            }
+        }
+        val prompt = a.node.incomingPrompt.awaitValue { it }
+        assertEquals("S".repeat(64), prompt.peerName)
+        prompt.respond(false)
+        assertEquals(TransferResult.Rejected("declined"), result.await())
     }
 
     @Test

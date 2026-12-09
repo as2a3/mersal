@@ -5,6 +5,7 @@ const val MAX_PAYLOAD = 65536
 enum class FrameType(val code: Int) {
     HELLO(0x01),
     PAIR_CONFIRM(0x02),
+    PAIR_REVEAL(0x03),
     OFFER(0x10),
     ACCEPT(0x11),
     REJECT(0x12),

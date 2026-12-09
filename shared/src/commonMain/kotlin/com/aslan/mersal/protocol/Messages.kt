@@ -22,7 +22,22 @@ data class Hello(
     val platform: String,
     val intent: Intent,
     val nonce: String? = null,
+    val commit: String? = null,
 )
+
+/** The longest peer-claimed device name kept; longer names are cut when received. */
+const val MAX_DEVICE_NAME = 64
+
+/** [name] cut to [MAX_DEVICE_NAME] chars without splitting a surrogate pair. */
+fun capDeviceName(name: String): String {
+    if (name.length <= MAX_DEVICE_NAME) return name
+    val end = if (name[MAX_DEVICE_NAME - 1].isHighSurrogate()) MAX_DEVICE_NAME - 1 else MAX_DEVICE_NAME
+    return name.substring(0, end)
+}
+
+/** The client's pairing nonce, revealed after the server chose its own; base64 of 32 bytes. */
+@Serializable
+data class PairReveal(val nonce: String)
 
 @Serializable
 data class PairConfirm(val accepted: Boolean)

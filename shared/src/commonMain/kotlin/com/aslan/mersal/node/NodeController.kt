@@ -9,8 +9,17 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class NearbyDevice(val deviceId: String, val name: String, val platform: String, val paired: Boolean)
 
-/** A pairing code to compare with the other device. [respond] is idempotent: the first call wins. */
-data class PairingPrompt(val peerName: String, val code: String, val respond: (Boolean) -> Unit)
+/**
+ * A pairing code to compare with the other device. [respond] is idempotent: the first call wins.
+ * [replacesExisting] is true when this deviceId is already trusted under a different certificate,
+ * so accepting would replace that pairing.
+ */
+data class PairingPrompt(
+    val peerName: String,
+    val code: String,
+    val respond: (Boolean) -> Unit,
+    val replacesExisting: Boolean = false,
+)
 
 /** An offer from an untrusted sender (ASK policy). [respond] is idempotent: the first call wins. */
 data class IncomingPrompt(val peerName: String, val items: List<OfferItem>, val respond: (Boolean) -> Unit)

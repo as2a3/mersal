@@ -17,7 +17,8 @@
 - `commonMain` must compile for iOS: no `java.*` imports there. Check with `./gradlew :shared:compileKotlinIosSimulatorArm64`.
 - Every new dependency goes in `gradle/libs.versions.toml`. Use the latest stable version that resolves from Maven Central or Google.
 - Service type `_mersal._tcp.local.`. TXT keys `id`, `name`, `platform`, `v`=`1`.
-- Frame header: `u8 type` + `u32 BE length`. `MAX_PAYLOAD = 65536`. Type codes exactly as in the spec table.
+- Frame header: `u8 type` + `u32 BE length`. `MAX_PAYLOAD = 65536`. Type codes exactly as in the spec table: HELLO 0x01, PAIR_CONFIRM 0x02, PAIR_REVEAL 0x03, OFFER 0x10, ACCEPT 0x11, REJECT 0x12, CHUNK 0x20, ITEM_END 0x21, DONE 0x30, ERROR 0x7F.
+- Pairing is commit/reveal: the client's HELLO(pair) carries `commit` = base64(SHA-256(nonceC)); nonceC follows in PAIR_REVEAL only after the server's HELLO with nonceS (see the spec's Pairing section).
 - Pairing code: `u32be(SHA-256(fpC ‖ fpS ‖ nonceC ‖ nonceS)[0..4]) mod 10000`, zero-padded to 4 digits. C is the connecting side.
 - Fingerprint = SHA-256(cert DER), shown as lowercase hex.
 - Identity key: EC P-256, self-signed, CN = deviceId, validity 20 years. TLS protocol `TLSv1.3`, client auth required.

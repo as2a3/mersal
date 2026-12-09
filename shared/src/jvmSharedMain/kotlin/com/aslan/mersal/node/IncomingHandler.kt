@@ -8,6 +8,7 @@ import com.aslan.mersal.protocol.FrameType
 import com.aslan.mersal.protocol.Hello
 import com.aslan.mersal.protocol.Intent
 import com.aslan.mersal.protocol.ProtocolException
+import com.aslan.mersal.protocol.capDeviceName
 import com.aslan.mersal.protocol.decode
 import com.aslan.mersal.protocol.jsonFrame
 import com.aslan.mersal.transfer.TransferResult
@@ -55,7 +56,7 @@ internal class IncomingHandler(private val node: MersalNode) {
             sendProtocolError(conn)
             return null
         }
-        return hello
+        return hello.copy(deviceName = capDeviceName(hello.deviceName))
     }
 
     private suspend fun receivePairing(core: NodeCore, conn: SecureConnection, hello: Hello) {
@@ -63,12 +64,15 @@ internal class IncomingHandler(private val node: MersalNode) {
             conn, hello, node.localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
         ) { peerName, code ->
             // Only one pairing prompt at a time: a concurrent request is declined unprompted.
-            node.prompt(node.pairingSlot) { PairingPrompt(peerName, code, it) } ?: false
+            val replaces = node.replacesPairing(core, hello.deviceId, conn.peerFingerprint)
+            node.prompt(node.pairingSlot) { PairingPrompt(peerName, code, it, replaces) } ?: false
         }
         node.onPairingResult(core, result, hello.deviceId)
     }
 
     private suspend fun receiveTransfer(core: NodeCore, conn: SecureConnection, hello: Hello) {
+        // A trusted sender is shown under the name stored at pairing, not the one it claims now.
+        val name = node.trustedName(core, hello.deviceId, conn.peerFingerprint) ?: hello.deviceName
         val result = try {
             TransferSession.receive(
                 conn, hello, node.localInfo(core), conn.peerFingerprint, core.trust, node.currentPolicy,
@@ -81,11 +85,11 @@ internal class IncomingHandler(private val node: MersalNode) {
             throw e
         } catch (e: Exception) {
             // Local file-system failure while saving.
-            return node.emit(NodeEvent.Error("could not save files from ${hello.deviceName}: ${e.message}"))
+            return node.emit(NodeEvent.Error("could not save files from $name: ${e.message}"))
         }
         when (result) {
-            is TransferResult.Received -> result.items.forEach { node.emit(NodeEvent.Received(result.from.deviceName, it)) }
-            is TransferResult.Failed -> node.emit(NodeEvent.Error("receive from ${hello.deviceName} failed: ${result.reason}"))
+            is TransferResult.Received -> result.items.forEach { node.emit(NodeEvent.Received(name, it)) }
+            is TransferResult.Failed -> node.emit(NodeEvent.Error("receive from $name failed: ${result.reason}"))
             is TransferResult.Rejected, is TransferResult.Sent -> Unit // Our own decision; nothing to report.
         }
     }

@@ -7,10 +7,14 @@ import com.aslan.mersal.protocol.FrameChannel
 import com.aslan.mersal.protocol.FrameType
 import com.aslan.mersal.protocol.Hello
 import com.aslan.mersal.protocol.Intent
+import com.aslan.mersal.protocol.MAX_DEVICE_NAME
+import com.aslan.mersal.protocol.PairConfirm
+import com.aslan.mersal.protocol.PairReveal
 import com.aslan.mersal.protocol.ProtocolException
 import com.aslan.mersal.protocol.decode
 import com.aslan.mersal.protocol.inMemoryChannelPair
 import com.aslan.mersal.protocol.jsonFrame
+import com.aslan.mersal.protocol.sha256
 import com.aslan.mersal.trust.TrustedPeer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -20,9 +24,13 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -56,8 +64,12 @@ class PairingSessionTest {
         PairingSession.runServer(ch, hello, serverInfo, fpS, fpC, nonce(4), confirm)
     }
 
-    private fun pairHello(nonce: String?, version: Int = 1, intent: Intent = Intent.pair) =
-        Hello(version, clientInfo.deviceId, clientInfo.deviceName, clientInfo.platform, intent, nonce)
+    private fun pairHello(commit: String?, version: Int = 1, intent: Intent = Intent.pair) =
+        Hello(version, clientInfo.deviceId, clientInfo.deviceName, clientInfo.platform, intent, commit = commit)
+
+    private fun commitOf(nonce: ByteArray) = Base64.Default.encode(sha256(nonce))
+
+    private fun reveal(nonce: ByteArray) = jsonFrame(FrameType.PAIR_REVEAL, PairReveal(Base64.Default.encode(nonce)))
 
     @Test
     fun bothAcceptYieldsSameCodeAndPaired() = runTest(timeout = 10.seconds) {
@@ -120,8 +132,9 @@ class PairingSessionTest {
     fun clientDisconnectsBeforeConfirm() = runTest(timeout = 10.seconds) {
         val (c, s) = inMemoryChannelPair()
         val server = startServer(s) { _, _ -> awaitCancellation() }
-        c.send(jsonFrame(FrameType.HELLO, pairHello(Base64.Default.encode(nonce(3)))))
+        c.send(jsonFrame(FrameType.HELLO, pairHello(commitOf(nonce(3)))))
         c.readHello()
+        c.send(reveal(nonce(3)))
         c.close()
         assertEquals(PairingResult.Failed("disconnected"), withTimeout(1.seconds) { server.await() })
     }
@@ -145,7 +158,7 @@ class PairingSessionTest {
     fun wrongVersionFails() = runTest(timeout = 10.seconds) {
         val (c, s) = inMemoryChannelPair()
         val result = PairingSession.runServer(
-            s, pairHello(Base64.Default.encode(nonce(3)), version = 2), serverInfo, fpS, fpC, nonce(4),
+            s, pairHello(commitOf(nonce(3)), version = 2), serverInfo, fpS, fpC, nonce(4),
         ) { _, _ -> error("must not ask the user") }
         assertEquals(PairingResult.Failed("version"), result)
         assertEquals("version", c.readError().code)
@@ -164,12 +177,14 @@ class PairingSessionTest {
     }
 
     @Test
-    fun badNonceIsProtocolFailure() = runTest(timeout = 10.seconds) {
+    fun badCommitIsProtocolFailure() = runTest(timeout = 10.seconds) {
         val bad = listOf(
             pairHello(null),
             pairHello("%%% not base64 %%%"),
             pairHello(Base64.Default.encode(ByteArray(16))),
-            pairHello(Base64.Default.encode(nonce(3)), intent = Intent.transfer),
+            pairHello(commitOf(nonce(3)), intent = Intent.transfer),
+            // The old protocol's plain nonce is not a commitment.
+            Hello(1, clientInfo.deviceId, clientInfo.deviceName, clientInfo.platform, Intent.pair, Base64.Default.encode(nonce(3))),
         )
         for (hello in bad) {
             val (c, s) = inMemoryChannelPair()
@@ -179,6 +194,109 @@ class PairingSessionTest {
             assertEquals(PairingResult.Failed("protocol"), result, "for $hello")
             assertEquals("protocol", c.readError().code)
         }
+    }
+
+    @Test
+    fun badServerNonceIsProtocolFailure() = runTest(timeout = 10.seconds) {
+        for (serverNonce in listOf(null, "%%%", Base64.Default.encode(ByteArray(31)))) {
+            val (c, s) = inMemoryChannelPair()
+            val client = async {
+                PairingSession.runClient(c, clientInfo, fpC, fpS, nonce(3)) { error("must not ask the user") }
+            }
+            s.readHello()
+            s.send(jsonFrame(FrameType.HELLO, Hello(1, "server-id", "Server", "desktop", Intent.pair, serverNonce)))
+            assertEquals(PairingResult.Failed("protocol"), client.await(), "for $serverNonce")
+            assertEquals("protocol", s.readError().code, "the nonce is never revealed")
+        }
+    }
+
+    @Test
+    fun revealMismatchIsProtocolFailure() = runTest(timeout = 10.seconds) {
+        val badReveals = listOf(
+            reveal(nonce(5)), // Not the committed nonce.
+            jsonFrame(FrameType.PAIR_REVEAL, PairReveal("%%%")),
+            Frame(FrameType.PAIR_REVEAL, "not json".encodeToByteArray()),
+            jsonFrame(FrameType.PAIR_CONFIRM, PairConfirm(true)), // Skipping the reveal.
+        )
+        for (bad in badReveals) {
+            val (c, s) = inMemoryChannelPair()
+            val server = startServer(s) { _, _ -> error("must not ask the user") }
+            c.send(jsonFrame(FrameType.HELLO, pairHello(commitOf(nonce(3)))))
+            c.readHello()
+            c.send(bad)
+            assertEquals(PairingResult.Failed("protocol"), server.await(), "for $bad")
+            assertEquals("protocol", c.readError().code)
+        }
+    }
+
+    @Test
+    fun serverWaitsForRevealBeforeShowingCode() = runTest(timeout = 10.seconds) {
+        val (c, s) = inMemoryChannelPair()
+        val shownCode = CompletableDeferred<String>()
+        val server = startServer(s) { _, code -> shownCode.complete(code); true }
+        c.send(jsonFrame(FrameType.HELLO, pairHello(commitOf(nonce(3)))))
+        assertEquals(Base64.Default.encode(nonce(4)), c.readHello().nonce)
+        // Nothing more arrives and no code is shown while the reveal is outstanding.
+        assertNull(withTimeoutOrNull(5.seconds) { c.receive() })
+        assertFalse(shownCode.isCompleted)
+
+        c.send(reveal(nonce(3)))
+        assertEquals("1920", shownCode.await())
+        c.send(jsonFrame(FrameType.PAIR_CONFIRM, PairConfirm(true)))
+        assertEquals(PairingResult.Paired(TrustedPeer("client-id", "Client Phone", fpC.hex)), server.await())
+    }
+
+    @Test
+    fun maliciousServerCannotChooseCodeAfterSeeingClientNonce() = runTest(timeout = 10.seconds) {
+        // The test plays a malicious server and records every frame the client sends.
+        val (c, s) = inMemoryChannelPair()
+        val clientNonce = nonce(3)
+        var clientCode: String? = null
+        val client = async {
+            PairingSession.runClient(c, clientInfo, fpC, fpS, clientNonce) { code -> clientCode = code; true }
+        }
+
+        // 1. Before seeing nonceS the client sends exactly one frame: a HELLO with a commitment only.
+        val hello = s.readHello()
+        assertNull(hello.nonce, "the client must not reveal its nonce in HELLO")
+        val commit = Base64.Default.decode(hello.commit!!)
+        assertEquals(32, commit.size)
+        assertFalse(commit.contentEquals(clientNonce))
+        assertNull(withTimeoutOrNull(5.seconds) { s.receive() }, "nothing else is sent before nonceS")
+        assertNull(clientCode)
+
+        // 2. The server must fix nonceS now, knowing only the commitment.
+        val serverNonce = nonce(4)
+        s.send(jsonFrame(FrameType.HELLO, Hello(1, "server-id", "Server", "desktop", Intent.pair, Base64.Default.encode(serverNonce))))
+
+        // 3. Only then is nonceC revealed, and it is bound to the earlier commitment.
+        val revealFrame = s.receive()!!
+        assertEquals(FrameType.PAIR_REVEAL, revealFrame.type)
+        val revealed = Base64.Default.decode(revealFrame.decode<PairReveal>().nonce)
+        assertContentEquals(clientNonce, revealed)
+        assertContentEquals(commit, sha256(revealed))
+
+        s.send(jsonFrame(FrameType.PAIR_CONFIRM, PairConfirm(true)))
+        assertEquals(FrameType.PAIR_CONFIRM, s.receive()!!.type)
+        assertTrue(client.await() is PairingResult.Paired)
+        assertEquals(PairingCode.derive(fpC, fpS, clientNonce, serverNonce), clientCode)
+    }
+
+    @Test
+    fun receivedPeerNamesAreCapped() = runTest(timeout = 10.seconds) {
+        val (c, s) = inMemoryChannelPair()
+        val longName = "N".repeat(500)
+        var serverSawName = ""
+        val server = async {
+            PairingSession.runServer(s, s.readHello(), serverInfo.copy(deviceName = longName), fpS, fpC, nonce(4)) { name, _ ->
+                serverSawName = name
+                true
+            }
+        }
+        val client = PairingSession.runClient(c, clientInfo.copy(deviceName = longName), fpC, fpS, nonce(3)) { true }
+        assertEquals(MAX_DEVICE_NAME, serverSawName.length)
+        assertEquals(MAX_DEVICE_NAME, (client as PairingResult.Paired).peer.name.length)
+        assertEquals(MAX_DEVICE_NAME, (server.await() as PairingResult.Paired).peer.name.length)
     }
 
     @Test
