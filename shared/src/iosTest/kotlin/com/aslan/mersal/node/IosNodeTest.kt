@@ -1,5 +1,6 @@
 package com.aslan.mersal.node
 
+import com.aslan.mersal.platform.ConnectionLimits
 import com.aslan.mersal.discovery.Advert
 import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.discovery.PeerEndpoint
@@ -35,6 +36,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
+/** Nodes listen on, and are dialed at, 127.0.0.1: a wildcard listener on P loses dials to
+ * 127.0.0.1:P to any other local process holding that address. */
+private const val LOOPBACK = "127.0.0.1"
+
 @OptIn(ExperimentalForeignApi::class)
 class IosNodeTest {
     private class StubDiscovery : Discovery {
@@ -54,7 +59,7 @@ class IosNodeTest {
             scope.launch(start = CoroutineStart.UNDISPATCHED) { node.events.collect { e -> events.update { it + e } } }
         }
 
-        fun endpoint() = PeerEndpoint(Advert(node.deviceId, name, "ios", node.port), "127.0.0.1")
+        fun endpoint() = PeerEndpoint(Advert(node.deviceId, name, "ios", node.port), LOOPBACK)
     }
 
     @Test
@@ -62,7 +67,7 @@ class IosNodeTest {
         val root = newTempDir("mersal-node")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val nodes = listOf("A", "B").mapIndexed { i, name ->
-            TestNode(name, root, IosNodePlatform("$root/$name-data", "$root/$name-save", stores[i]), scope)
+            TestNode(name, root, IosNodePlatform("$root/$name-data", "$root/$name-save", stores[i], ConnectionLimits(), listenHost = LOOPBACK), scope)
         }
         val (a, b) = nodes
         try {

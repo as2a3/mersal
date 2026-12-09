@@ -18,6 +18,7 @@ import platform.Security.tls_protocol_version_TLSv13
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
@@ -86,5 +87,23 @@ class IosNodePlatformTest {
             pick()?.let { return it }
             delay(20)
         }
+    }
+
+    @Test
+    fun listenHostReachesTheTransport() = withKeychainStores("listenHostReachesTheTransport") { stores ->
+        val root = newTempDir("mersal-listenhost")
+        val platform = IosNodePlatform("$root/data", "$root/save", stores[0], ConnectionLimits(), listenHost = "127.0.0.1")
+        runBlocking {
+            withTimeout(30_000) {
+                val transport = platform.loadIdentity().transport
+                // Another listener holds 127.0.0.1:P; bound to 127.0.0.1, the node must refuse P
+                // instead of sharing it (a wildcard listener would accept and lose loopback dials).
+                IosTlsTransport(null, ConnectionLimits(), tls_protocol_version_TLSv13, listenHost = "127.0.0.1")
+                    .listen(0) {}.use { foreign ->
+                        assertFailsWith<Exception> { transport.listen(foreign.port) {}.close() }
+                    }
+            }
+        }
+        NSFileManager.defaultManager.removeItemAtPath(root, null)
     }
 }

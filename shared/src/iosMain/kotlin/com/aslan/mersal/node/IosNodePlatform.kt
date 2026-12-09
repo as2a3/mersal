@@ -6,6 +6,7 @@ import com.aslan.mersal.platform.IosDirectoryFileSink
 import com.aslan.mersal.platform.IosKeyStore
 import com.aslan.mersal.platform.IosListener
 import com.aslan.mersal.platform.IosTextStorage
+import com.aslan.mersal.platform.DEFAULT_DRAIN_BACKSTOP
 import com.aslan.mersal.platform.IosTlsTransport
 import com.aslan.mersal.platform.Listener
 import com.aslan.mersal.platform.SecureConnection
@@ -26,6 +27,7 @@ import kotlinx.coroutines.launch
 import platform.Foundation.NSLock
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.seconds
+import platform.Security.tls_protocol_version_TLSv13
 
 /**
  * Files under [stateDir] (`trust.json`, `settings.json`), received files in [saveDir], the identity
@@ -39,12 +41,21 @@ import kotlin.time.Duration.Companion.seconds
  * succeeds or is closed, and then moves the advert to the new listener. (MersalNode calls `listen`
  * before it starts discovery.)
  */
-class IosNodePlatform(
+class IosNodePlatform internal constructor(
     private val stateDir: String,
     private val saveDir: String,
     private val keyStore: IosKeyStore,
-    private val limits: ConnectionLimits = ConnectionLimits(),
+    private val limits: ConnectionLimits,
+    /** Address to listen on; null (the app) means all interfaces. Tests dial 127.0.0.1 and pass it. */
+    private val listenHost: String?,
 ) : NodePlatform {
+    constructor(
+        stateDir: String,
+        saveDir: String,
+        keyStore: IosKeyStore,
+        limits: ConnectionLimits = ConnectionLimits(),
+    ) : this(stateDir, saveDir, keyStore, limits, listenHost = null)
+
     @Volatile
     private var healing: HealingListener? = null
 
@@ -56,7 +67,7 @@ class IosNodePlatform(
 
     override suspend fun loadIdentity(): NodeIdentity {
         val identity = keyStore.loadOrCreate()
-        return NodeIdentity(identity.deviceId, HealingTransport(IosTlsTransport(identity, limits)))
+        return NodeIdentity(identity.deviceId, HealingTransport(IosTlsTransport(identity, limits, tls_protocol_version_TLSv13, DEFAULT_DRAIN_BACKSTOP, listenHost)))
     }
 
     override fun trustStorage(): TextStorage = IosTextStorage("$stateDir/trust.json")

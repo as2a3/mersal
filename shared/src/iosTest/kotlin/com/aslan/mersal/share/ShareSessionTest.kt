@@ -1,5 +1,6 @@
 package com.aslan.mersal.share
 
+import com.aslan.mersal.platform.ConnectionLimits
 import com.aslan.mersal.discovery.Advert
 import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.discovery.PeerEndpoint
@@ -226,7 +227,7 @@ class ShareSessionTest {
         val peerData = "$root/peer-data"
         TrustStore(IosTextStorage("$peerData/trust.json")).add(TrustedPeer(sessionIdentity.deviceId, "Phone", sessionIdentity.fingerprint.hex))
         val peerSave = "$root/peer-save"
-        val peer = MersalNode(GatedPlatform(IosNodePlatform(peerData, peerSave, peerStore), gate), "ios", "Laptop", StubDiscovery(mayAdvertise = true), scope)
+        val peer = MersalNode(GatedPlatform(IosNodePlatform(peerData, peerSave, peerStore, ConnectionLimits(), listenHost = "127.0.0.1"), gate), "ios", "Laptop", StubDiscovery(mayAdvertise = true), scope)
         val events = MutableStateFlow<List<NodeEvent>>(emptyList())
         scope.launch(start = CoroutineStart.UNDISPATCHED) { peer.events.collect { e -> events.update { it + e } } }
         try {
