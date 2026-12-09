@@ -26,7 +26,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assume.assumeTrue
 import java.io.File
-import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlin.test.Test
@@ -40,14 +39,14 @@ import kotlin.test.assertIs
  * (`IosInteropPeerTest`, run in the simulator, which shares the Mac's network and file system).
  *
  * Sequence (each side writes `<side>.peer` = "port\ndeviceId" into the directory):
- * 1. iOS (client) pairs with this node (server); both prompts are confirmed automatically.
+ * 1. iOS (client) finds this node by Bonjour and pairs with it (server); both prompts are confirmed automatically.
  * 2. iOS sends a file and a text, twice, on two connections (a second handshake to the same server).
  * 3. This node (client) sends a file and a text to the iOS node (server).
  * 4. iOS writes `ios.done`; this node then stays up [HOLD_ENV] seconds (default 0) and stops.
  * Discovery is the macOS desktop app's: [DnsSdDiscovery] (the system Bonjour daemon, via dns-sd).
- * Whether it sees the iOS advert is reported but does not fail the run (it usually does, though the
- * iOS node listens on 127.0.0.1 only: dns-sd resolves without connecting). The reverse, iOS seeing
- * this node, reports "no" by design; see IosInteropPeerTest.
+ * iOS must find this node by Bonjour (it has no manual peer for it) and fails the run if it doesn't;
+ * this node must find the iOS advert through dns-sd too, though it reaches iOS at 127.0.0.1 (a manual
+ * peer, since iOS listens there only).
  */
 class JvmInteropPeerTest {
     @Test
@@ -59,12 +58,10 @@ class JvmInteropPeerTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         assumeTrue("dns-sd not available: interop check skipped", DnsSdDiscovery.isAvailable())
         val bonjour = DnsSdDiscovery()
-        // Listen on 127.0.0.1, where iOS dials us: a wildcard listener on P loses dials to 127.0.0.1:P to
-        // any other local process holding that address.
-        val node = MersalNode(
-            File(root, "data"), File(root, "save"), "desktop", "JVM-Interop", NonFatal(bonjour), scope,
-            listenHost = InetAddress.getByName("127.0.0.1"),
-        )
+        // Listens on all interfaces, as the desktop app does: iOS finds this node by Bonjour, which it
+        // only lists after connecting to the advertised LAN address, and then dials that address (not
+        // 127.0.0.1, where another local process could shadow a wildcard listener's port).
+        val node = MersalNode(File(root, "data"), File(root, "save"), "desktop", "JVM-Interop", NonFatal(bonjour), scope)
         val events = MutableStateFlow<List<NodeEvent>>(emptyList())
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             node.events.collect { e ->
@@ -88,6 +85,15 @@ class JvmInteropPeerTest {
                     // 1. iOS pairs with us.
                     events.awaitEvent<NodeEvent.Paired> { true }
 
+                    // Bonjour: dns-sd must see the iOS advert. Checked now, while iOS is certainly up (it
+                    // exits soon after step 3). Only discovery is checked: dns-sd resolves without
+                    // connecting, and the iOS node listens on 127.0.0.1 only, where we dial it.
+                    val seen = withTimeoutOrNull(DISCOVERY_TIMEOUT_MS) {
+                        bonjour.peers.first { p -> p.any { it.advert.deviceId == iosId && it.advert.port == iosPort } }
+                    }?.first { it.advert.deviceId == iosId }
+                        ?: throw AssertionError("dns-sd did not find the iOS node ($iosId, port $iosPort) within ${DISCOVERY_TIMEOUT_MS / 1000} s")
+                    log("RESULT bonjour: found iOS node at ${seen.host}:${seen.advert.port}")
+
                     // 2. Two sends of (file, text) from iOS.
                     val received = events.await { list ->
                         if (list.any { it is NodeEvent.Error }) throw AssertionError("JVM error: $list")
@@ -109,10 +115,6 @@ class JvmInteropPeerTest {
                     val sent = events.awaitEvent<NodeEvent.Sent> { true }
                     assertEquals(2, sent.count)
                     log("RESULT jvm->ios: send OK")
-
-                    // Bonjour (informational): did JmDNS see the iOS advert?
-                    val seen = withTimeoutOrNull(10_000) { bonjour.peers.first { p -> p.any { it.advert.deviceId == iosId } } }
-                    log("BONJOUR dns-sd sees iOS advert: ${seen?.firstOrNull { it.advert.deviceId == iosId } ?: "no"}")
 
                     // 4. Wait for iOS to finish verifying, then hold.
                     waitForFile(File(dir, "ios.done"))
@@ -164,6 +166,7 @@ class JvmInteropPeerTest {
     private companion object {
         const val INTEROP_DIR_ENV = "MERSAL_INTEROP_DIR"
         const val HOLD_ENV = "MERSAL_INTEROP_HOLD_SECONDS"
+        const val DISCOVERY_TIMEOUT_MS = 20_000L
         const val TOTAL_TIMEOUT_MS = 600_000L
 
         // Shared with IosInteropPeerTest.

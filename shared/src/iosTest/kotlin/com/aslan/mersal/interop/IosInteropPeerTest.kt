@@ -46,7 +46,8 @@ import kotlin.test.assertIs
  * The iOS half of the cross-process iOS ⇄ JVM interop check; see `JvmInteropPeerTest` (jvmTest) for
  * the sequence and `scripts/ios-jvm-interop.sh` for how both run together. Skipped (passes with a
  * "SKIPPED" line) unless [INTEROP_DIR_ENV] is set (`SIMCTL_CHILD_MERSAL_INTEROP_DIR` from the host).
- * The JVM node is reached over loopback, which the simulator shares with the Mac.
+ * The JVM node is found by Bonjour and reached at the address it advertises; this node listens on
+ * loopback only (which the simulator shares with the Mac), where the JVM dials it.
  */
 @OptIn(ExperimentalForeignApi::class)
 class IosInteropPeerTest {
@@ -78,9 +79,17 @@ class IosInteropPeerTest {
                         node.start()
                         val (jvmPort, jvmId) = readPeer(dir, "jvm")
                         log("JVM peer: port $jvmPort id $jvmId")
-                        node.addManualPeer(PeerEndpoint(Advert(jvmId, "JVM-Interop", "desktop", jvmPort), "127.0.0.1"))
                         writePeer(dir, "ios", node.port, node.deviceId)
                         log("listening on ${node.port} as ${node.deviceId}")
+
+                        // 0. Bonjour: find the JVM node the way the app finds the desktop (no manual peer):
+                        // NwDiscovery lists it only after connecting to its advertised LAN address.
+                        // Pairing and sending below then use the address discovery found.
+                        val found = withTimeoutOrNull(DISCOVERY_TIMEOUT_MS) {
+                            bonjour.peers.first { p -> p.any { it.advert.deviceId == jvmId && it.advert.port == jvmPort } }
+                        }?.first { it.advert.deviceId == jvmId }
+                            ?: throw AssertionError("NWBrowser did not find the JVM node ($jvmId, port $jvmPort) within ${DISCOVERY_TIMEOUT_MS / 1000} s")
+                        log("RESULT bonjour: found JVM node at ${found.host}:${found.advert.port}")
 
                         // 1. Pair (iOS client -> JVM server).
                         node.pair(jvmId)
@@ -109,17 +118,6 @@ class IosInteropPeerTest {
                         )
                         assertEquals(ReceivedItem.Text("hello from jvm"), received[1].item)
                         log("RESULT jvm->ios receive OK")
-
-                        // Bonjour (informational): did NWBrowser see the JVM's dns-sd advert? Expected "no" here:
-                        // NwDiscovery lists a peer only after a TCP connect to the advertised (LAN) address
-                        // succeeds, and the JVM node listens on 127.0.0.1 only. With the JVM node on all
-                        // interfaces it is seen (checked by hand, 2026-12-10), as the desktop app is.
-                        val seen = withTimeoutOrNull(10_000) { bonjour.peers.first { p -> p.any { it.advert.deviceId == jvmId } } }
-                        log(
-                            "BONJOUR nwbrowser sees JVM advert: " +
-                                (seen?.firstOrNull { it.advert.deviceId == jvmId }?.toString()
-                                    ?: "no (expected: the JVM node listens on 127.0.0.1 only, and NwDiscovery connects to resolve)"),
-                        )
 
                         SystemFileSystem.sink(Path("$dir/ios.done")).buffered().use { it.writeString("done\n") }
                         log("RESULT done")
@@ -157,7 +155,7 @@ class IosInteropPeerTest {
         }
     }
 
-    /** Reports a failed discovery start instead of failing the node: Bonjour is informational here. */
+    /** Logs a failed discovery start instead of failing the node; the Bonjour check then fails with its own message. */
     private class NonFatal(private val delegate: Discovery) : Discovery by delegate {
         override suspend fun start(self: Advert) {
             try {
@@ -172,6 +170,7 @@ class IosInteropPeerTest {
 
     private companion object {
         const val INTEROP_DIR_ENV = "MERSAL_INTEROP_DIR"
+        const val DISCOVERY_TIMEOUT_MS = 20_000L
         const val TOTAL_TIMEOUT_MS = 600_000L
 
         // Shared with JvmInteropPeerTest.

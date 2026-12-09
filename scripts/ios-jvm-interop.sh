@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Cross-process iOS ⇄ JVM interop check on one Mac: a real JVM MersalNode (JvmInteropPeerTest) and a real
-# iOS MersalNode in the simulator (IosInteropPeerTest) pair, send a file and a text twice iOS -> JVM, and
-# once JVM -> iOS, over loopback (the simulator shares the Mac's network stack and file system).
+# iOS MersalNode in the simulator (IosInteropPeerTest) find each other by Bonjour (each side must see the
+# other's advert), pair, send a file and a text twice iOS -> JVM (at the address iOS discovered), and once
+# JVM -> iOS (over loopback: the simulator shares the Mac's network stack and file system).
 #
 # Usage: scripts/ios-jvm-interop.sh            (simulator: $MERSAL_INTEROP_SIMULATOR, default "iPhone 17e")
 # Env:   MERSAL_INTEROP_HOLD_SECONDS=N        keep the JVM node up N more seconds at the end.
