@@ -7,6 +7,8 @@
 #   cannot read. It marks the end of our output, queued behind everything sent before it. On this
 #   OS it does NOT half-close a TLS stream: the peer gets close_notify + FIN only when the
 #   connection is cancelled (see NwFrameChannel.close).
+# - mersal_nw_parameters_create_plain_tcp passes the NW_PARAMETERS_DISABLE_PROTOCOL /
+#   NW_PARAMETERS_DEFAULT_CONFIGURATION sentinel blocks, which Kotlin cannot pass through intact.
 language = Objective-C
 package = com.aslan.mersal.platform.nw
 ---
@@ -30,4 +32,16 @@ typedef void (^mersal_nw_send_completion_t)(nw_error_t _Nullable error);
 static inline void mersal_nw_connection_send_final(
     nw_connection_t _Nonnull connection, mersal_nw_send_completion_t _Nonnull completion) {
     nw_connection_send(connection, NULL, NW_CONNECTION_FINAL_MESSAGE_CONTEXT, true, completion);
+}
+
+/** Plain TCP parameters (no TLS, default TCP options); restricted to IPv4 if ipv4_only. */
+static inline nw_parameters_t _Nonnull mersal_nw_parameters_create_plain_tcp(bool ipv4_only) {
+    nw_parameters_t parameters =
+        nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    if (ipv4_only) {
+        nw_protocol_stack_t stack = nw_parameters_copy_default_protocol_stack(parameters);
+        nw_protocol_options_t ip = nw_protocol_stack_copy_internet_protocol(stack);
+        nw_ip_options_set_version(ip, nw_ip_version_4);
+    }
+    return parameters;
 }

@@ -2,10 +2,7 @@ package com.aslan.mersal.platform
 
 import com.aslan.mersal.protocol.Fingerprint
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.convert
 import kotlinx.cinterop.toKString
-import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -58,8 +55,6 @@ import platform.Network.nw_path_copy_effective_remote_endpoint
 import platform.Network.nw_protocol_copy_tls_definition
 import platform.Network.nw_tls_copy_sec_protocol_metadata
 import platform.Network.nw_tls_copy_sec_protocol_options
-import platform.Network.nw_txt_record_create_dictionary
-import platform.Network.nw_txt_record_set_key
 import platform.Security.SecCertificateCopyData
 import platform.Security.SecTrustGetCertificateCount
 import platform.Security.sec_certificate_copy_ref
@@ -376,17 +371,7 @@ class IosListener internal constructor(
     fun advertise(name: String, type: String, txt: Map<String, String>) {
         val descriptor = nw_advertise_descriptor_create_bonjour_service(name, type, null)
             ?: throw IOException("nw_advertise_descriptor_create_bonjour_service failed")
-        val record = nw_txt_record_create_dictionary() ?: throw IOException("nw_txt_record_create_dictionary failed")
-        for ((key, value) in txt) {
-            val bytes = value.encodeToByteArray().asUByteArray()
-            val ok = if (bytes.isEmpty()) {
-                nw_txt_record_set_key(record, key, null, 0u)
-            } else {
-                bytes.usePinned { nw_txt_record_set_key(record, key, it.addressOf(0), bytes.size.convert()) }
-            }
-            if (!ok) throw IOException("nw_txt_record_set_key($key) failed")
-        }
-        nw_advertise_descriptor_set_txt_record_object(descriptor, record)
+        nw_advertise_descriptor_set_txt_record_object(descriptor, txtRecordOf(txt))
         nw_listener_set_advertise_descriptor(listener, descriptor)
     }
 
