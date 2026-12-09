@@ -5,12 +5,14 @@ import com.aslan.mersal.platform.IosListener
 import com.aslan.mersal.platform.IosTlsTransport
 import com.aslan.mersal.platform.endpointAddress
 import com.aslan.mersal.platform.txtRecordOf
+import com.aslan.mersal.platform.txtRecordOfBytes
 import com.aslan.mersal.platform.txtRecordToMap
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.IOException
 import platform.Network.nw_endpoint_create_host
 import platform.Security.tls_protocol_version_TLSv13
 import kotlin.random.Random
@@ -38,6 +40,69 @@ class NwDiscoveryTest {
     fun txtRecordKeysWithoutValueReadAsEmpty() {
         val map = txtRecordToMap(txtRecordOf(mapOf("v" to "1", "flag" to "")))
         assertEquals(mapOf("v" to "1", "flag" to ""), map)
+    }
+
+    @Test
+    fun txtRecordWithInvalidUtf8ValueDecodesWithReplacement() {
+        val bad = byteArrayOf(0xC3.toByte(), 0x28, 'x'.code.toByte()) // 0xC3 0x28 is not valid UTF-8.
+        val map = txtRecordToMap(txtRecordOfBytes(mapOf("v" to "1".encodeToByteArray(), "id" to "abc".encodeToByteArray(), "name" to bad)))
+        assertEquals("\uFFFD(x", map["name"])
+        assertEquals("abc", Advert.fromTxt(map, 1)?.deviceId)
+    }
+
+    @Test
+    fun txtRecordWithOversizedValueIsRejectedNotCrashing() {
+        // A TXT entry holds at most 255 bytes (key=value): Network.framework refuses a longer one, so no
+        // record (ours or a peer's) can carry it; a value just under the limit reads back intact.
+        val huge = ByteArray(400) { 'a'.code.toByte() }
+        assertFailsWith<IOException> { txtRecordOfBytes(mapOf("name" to huge)) }
+        val max = "b".repeat(250 - "name".length)
+        assertEquals(max, txtRecordToMap(txtRecordOfBytes(mapOf("name" to max.encodeToByteArray())))["name"])
+    }
+
+    // --- Instance table (per-instance publish / loss / TXT change) ---
+
+    private fun peer(id: String, name: String = id) = PeerEndpoint(Advert(id, name, "ios", 1), "10.0.0.1")
+
+    @Test
+    fun tableDedupesAndKeepsPeerUntilLastInstanceLost() {
+        val t = InstanceTable()
+        t.put("a1", peer("A"))
+        t.put("b", peer("B"))
+        t.put("a2", peer("A", "A2"))
+        assertEquals(listOf("A", "B"), t.peers.map { it.advert.deviceId })
+        assertEquals("A2", t.peers.first().advert.name) // Replaced in place.
+        t.remove("a1")
+        assertEquals(listOf("A", "B"), t.peers.map { it.advert.deviceId })
+        t.remove("a2")
+        assertEquals(listOf("B"), t.peers.map { it.advert.deviceId })
+        t.remove("unknown")
+        assertEquals(listOf("B"), t.peers.map { it.advert.deviceId })
+    }
+
+    @Test
+    fun tableTxtChangeToInvalidOrSelfDropsInstance() {
+        val t = InstanceTable()
+        t.put("x", peer("A"))
+        assertEquals(false, t.advertChanged("x", null)) // Invalid / self: nothing to resolve.
+        assertTrue(t.peers.isEmpty())
+    }
+
+    @Test
+    fun tableTxtChangeOfDeviceIdDropsOldPeer() {
+        val t = InstanceTable()
+        t.put("x", peer("A"))
+        assertTrue(t.advertChanged("x", "C"))
+        assertTrue(t.peers.isEmpty())
+    }
+
+    @Test
+    fun tableTxtChangeWithSameIdKeepsPeer() {
+        val t = InstanceTable()
+        t.put("x", peer("A"))
+        assertTrue(t.advertChanged("x", "A"))
+        assertEquals(listOf("A"), t.peers.map { it.advert.deviceId })
+        assertTrue(t.advertChanged("new", "B")) // Unknown instance: resolve it.
     }
 
     @Test

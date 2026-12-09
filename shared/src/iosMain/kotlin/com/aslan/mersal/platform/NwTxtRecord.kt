@@ -7,17 +7,22 @@ import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.io.IOException
+import platform.Foundation.NSLog
 import platform.Network.nw_txt_record_apply
 import platform.Network.nw_txt_record_create_dictionary
 import platform.Network.nw_txt_record_set_key
 import platform.Network.nw_txt_record_t
 
 /** A Bonjour TXT record holding [entries] as UTF-8 (an empty value is stored as a key without value). */
+internal fun txtRecordOf(entries: Map<String, String>): nw_txt_record_t =
+    txtRecordOfBytes(entries.mapValues { (_, v) -> v.encodeToByteArray() })
+
+/** A Bonjour TXT record holding raw [entries] (an empty value is stored as a key without value). */
 @OptIn(ExperimentalForeignApi::class)
-internal fun txtRecordOf(entries: Map<String, String>): nw_txt_record_t {
+internal fun txtRecordOfBytes(entries: Map<String, ByteArray>): nw_txt_record_t {
     val record = nw_txt_record_create_dictionary() ?: throw IOException("nw_txt_record_create_dictionary failed")
     for ((key, value) in entries) {
-        val bytes = value.encodeToByteArray().asUByteArray()
+        val bytes = value.asUByteArray()
         val ok = if (bytes.isEmpty()) {
             nw_txt_record_set_key(record, key, null, 0u)
         } else {
@@ -28,16 +33,29 @@ internal fun txtRecordOf(entries: Map<String, String>): nw_txt_record_t {
     return record
 }
 
-/** The entries of a TXT record, values decoded as UTF-8; a key without a value maps to "". */
+/**
+ * The entries of a TXT record (untrusted: it comes off the LAN), values decoded as UTF-8 with
+ * malformed bytes replaced; a key without a value maps to "". An entry that cannot be read is
+ * skipped: nothing may escape the C callback, which would abort the process.
+ */
 @OptIn(ExperimentalForeignApi::class)
 internal fun txtRecordToMap(record: nw_txt_record_t): Map<String, String> {
     val map = LinkedHashMap<String, String>()
     nw_txt_record_apply(record) { key, _, value, length ->
-        val k = key?.toKString()
-        if (k != null) {
-            map[k] = if (value == null || length == 0uL) "" else value.readBytes(length.toInt()).decodeToString()
+        try {
+            val k = key?.toKString()
+            if (k != null) {
+                map[k] = if (value == null || length == 0uL) "" else value.readBytes(length.toInt()).decodeToString()
+            }
+        } catch (e: Throwable) {
+            nwLog("skipping unreadable TXT entry: $e")
         }
         true
     }
     return map
+}
+
+/** Logs a Network.framework-side problem that is handled (not thrown). */
+internal fun nwLog(message: String) {
+    NSLog("Mersal: %@", message)
 }

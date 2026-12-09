@@ -9,7 +9,11 @@
 #   connection is cancelled (see NwFrameChannel.close).
 # - mersal_nw_parameters_create_plain_tcp passes the NW_PARAMETERS_DISABLE_PROTOCOL /
 #   NW_PARAMETERS_DEFAULT_CONFIGURATION sentinel blocks, which Kotlin cannot pass through intact.
+# Built with ARC (explicit, not left to the toolchain default): objects created inside the shims are
+# released by ARC, and nw objects / blocks crossing to Kotlin are ordinary ObjC references that
+# Kotlin/Native retains and releases.
 language = Objective-C
+compilerOpts = -fobjc-arc
 package = com.aslan.mersal.platform.nw
 ---
 #import <Network/Network.h>
