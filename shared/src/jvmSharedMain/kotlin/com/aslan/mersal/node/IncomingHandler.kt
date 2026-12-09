@@ -19,6 +19,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val FIRST_FRAME_TIMEOUT_MS = 10_000L
 
+/** Throttling key for a connection whose transport cannot tell the peer's address. */
+private const val UNKNOWN_HOST = "unknown"
+
 /**
  * Serves one accepted connection: reads the first frame (a HELLO whose deviceId matches the
  * peer certificate's CN) and routes on its intent to pairing or transfer. The listener closes
@@ -54,20 +57,33 @@ internal class IncomingHandler(private val node: MersalNode) {
             null
         }
         if (hello == null || hello.deviceId != conn.peerDeviceId) {
-            sendProtocolError(conn)
+            sendError(conn, "protocol", "Expected a HELLO from the certificate's device")
             return null
         }
         return hello.copy(deviceName = capDeviceName(hello.deviceName))
     }
 
+    /**
+     * Runs the server side of pairing unless the peer's IP is throttled (then ERROR{busy}). An
+     * attempt that ends before the confirm phase (no prompt reached the local user, e.g. the peer
+     * dropped after our commitment) counts as a failure for [MersalNode.pairThrottle].
+     */
     private suspend fun receivePairing(core: NodeCore, conn: SecureConnection, hello: Hello) {
+        val host = conn.remoteAddress ?: UNKNOWN_HOST
+        val throttle = node.pairThrottle
+        if (throttle.isBlocked(host)) {
+            return sendError(conn, "busy", "Too many failed pairing attempts; try again later")
+        }
+        var reachedConfirm = false
         val result = PairingSession.runServer(
             conn, hello, node.localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
         ) { peerName, code ->
+            reachedConfirm = true
             // Only one pairing prompt at a time: a concurrent request is declined unprompted.
             val replaces = node.replacesPairing(core, hello.deviceId, conn.peerFingerprint)
             node.prompt(node.pairingSlot) { PairingPrompt(peerName, code, it, replaces) } ?: false
         }
+        if (!reachedConfirm) throttle.recordFailure(host)
         node.onPairingResult(core, result, hello.deviceId)
     }
 
@@ -99,9 +115,9 @@ internal class IncomingHandler(private val node: MersalNode) {
         }
     }
 
-    private suspend fun sendProtocolError(conn: SecureConnection) {
+    private suspend fun sendError(conn: SecureConnection, code: String, message: String) {
         try {
-            conn.send(jsonFrame(FrameType.ERROR, ErrorMsg("protocol", "Expected a HELLO from the certificate's device")))
+            conn.send(jsonFrame(FrameType.ERROR, ErrorMsg(code, message)))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -44,6 +44,8 @@ internal class SocketFrameChannel(
 
     val isClosed: Boolean get() = closed.get()
 
+    override val remoteAddress: String? = socket.inetAddress?.hostAddress
+
     /** Negotiated TLS protocol version, e.g. "TLSv1.3". */
     val protocol: String get() = socket.session.protocol
 

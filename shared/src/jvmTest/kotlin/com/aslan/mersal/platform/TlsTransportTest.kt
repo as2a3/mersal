@@ -83,8 +83,10 @@ class TlsTransportTest {
         val serverPeer = CompletableDeferred<Fingerprint>()
         val serverReceived = CompletableDeferred<Frame?>()
         val serverPeerId = CompletableDeferred<String?>()
+        val serverSawAddress = CompletableDeferred<String?>()
         TlsTransport(a).listen { conn ->
             serverPeer.complete(conn.peerFingerprint)
+            serverSawAddress.complete(conn.remoteAddress)
             serverPeerId.complete(conn.peerDeviceId)
             val frame = conn.receive()
             serverReceived.complete(frame)
@@ -101,6 +103,8 @@ class TlsTransportTest {
                 assertEquals(hello, serverReceived.await())
                 assertEquals(b.fingerprint, serverPeer.await())
                 assertEquals(b.deviceId, serverPeerId.await())
+                assertEquals("127.0.0.1", serverSawAddress.await())
+                assertEquals("127.0.0.1", client.remoteAddress)
             }
         }
     }

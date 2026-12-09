@@ -106,6 +106,9 @@ class MersalNode(
     private val discoveryLock = Mutex()
     private val incoming = IncomingHandler(this)
 
+    /** Limits failed incoming pairing attempts per IP. Replaceable before [start] (tests inject a clock). */
+    internal var pairThrottle = PairingThrottle()
+
     private val _localName = MutableStateFlow(defaultName)
     private val _policy = MutableStateFlow(ReceivePolicy.ASK)
     private val manualPeers = MutableStateFlow<List<PeerEndpoint>>(emptyList())

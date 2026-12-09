@@ -46,13 +46,18 @@ fun randomNonce(): ByteArray = secureRandomBytes(NONCE_SIZE)
 /**
  * Pairing handshake over an established (TLS) [FrameChannel]. C is always the connecting side.
  * The session never closes the channel; the caller owns it.
+ *
+ * Responder commits (the Bluetooth SSP order): the server commits to nonceS, the client sends
+ * nonceC, then the server reveals nonceS. Neither side can choose its nonce after seeing the
+ * other's, and anyone who learns a code has made the responder show a prompt (it reveals only
+ * after nonceC) or made the user-driven initiator fail.
  */
 object PairingSession {
     /**
-     * Connecting side, commit/reveal: sends HELLO(pair, commit = SHA-256(nonceC)), reads the
-     * server HELLO with nonceS, then sends PAIR_REVEAL(nonceC) and shows the code via [confirm].
-     * The server learns nonceC only after it has fixed nonceS, so a man in the middle cannot
-     * pick a nonce that makes both sides show the same code.
+     * Connecting side (the initiator). Sends HELLO(pair) with neither nonce nor commitment, reads
+     * the server HELLO carrying commit = SHA-256(nonceS), sends PAIR_REVEAL(nonceC), then reads
+     * the server's PAIR_REVEAL(nonceS) and checks it against the commitment. Only then is the
+     * code computed and shown via [confirm]; a mismatch is a "protocol" failure.
      *
      * [confirm] must be cancellable (e.g. built on suspendCancellableCoroutine): it is cancelled when
      * the peer rejects or disconnects before the local user answers. If it throws a
@@ -66,23 +71,27 @@ object PairingSession {
         nonce: ByteArray = randomNonce(),
         confirm: suspend (code: String) -> Boolean,
     ): PairingResult = guarded(ch) {
-        ch.sendOrAbort(helloFrame(local, commit = Base64.Default.encode(sha256(nonce))))
+        ch.sendOrAbort(helloFrame(local))
         val frame = ch.receiveOrAbort()
         if (frame.type != FrameType.HELLO) throw protocolAbort()
         val serverHello = frame.decodeOrAbort<Hello>()
         checkPairHello(serverHello)
-        val serverNonce = decode32(serverHello.nonce)
-        ch.sendOrAbort(jsonFrame(FrameType.PAIR_REVEAL, PairReveal(Base64.Default.encode(nonce))))
+        if (serverHello.nonce != null) throw protocolAbort()
+        val commit = decode32(serverHello.commit)
+        ch.sendOrAbort(revealFrame(nonce))
+        val serverNonce = readReveal(ch)
+        if (!sha256(serverNonce).contentEquals(commit)) throw protocolAbort()
         val code = PairingCode.derive(localFp, peerFp, nonce, serverNonce)
         val peer = TrustedPeer(serverHello.deviceId, capDeviceName(serverHello.deviceName), peerFp.hex)
         confirmPhase(ch, peer) { confirm(code) }
     }
 
     /**
-     * Accepting side. [firstHello] is the client's HELLO (carrying the commitment), already read
-     * by the caller to dispatch on intent. Sends HELLO(pair, nonceS), then waits for the
-     * PAIR_REVEAL and checks it against the commitment before computing the code; a mismatch is
-     * a "protocol" failure. [confirm] receives the peer's name and the code.
+     * Accepting side (the responder), which commits first. [firstHello] is the client's HELLO,
+     * already read by the caller to dispatch on intent; it must carry neither nonce nor
+     * commitment. Sends HELLO(pair, commit = SHA-256(nonceS)), waits for the client's
+     * PAIR_REVEAL(nonceC), and only then reveals nonceS in its own PAIR_REVEAL and computes the
+     * code. [confirm] receives the peer's name and the code.
      *
      * [confirm] must be cancellable (e.g. built on suspendCancellableCoroutine): it is cancelled when
      * the peer rejects or disconnects before the local user answers. If it throws a
@@ -98,12 +107,11 @@ object PairingSession {
         confirm: suspend (peerName: String, code: String) -> Boolean,
     ): PairingResult = guarded(ch) {
         checkPairHello(firstHello)
-        val commit = decode32(firstHello.commit)
-        ch.sendOrAbort(helloFrame(local, nonce = Base64.Default.encode(nonce)))
-        val frame = ch.receiveOrAbort()
-        if (frame.type != FrameType.PAIR_REVEAL) throw protocolAbort()
-        val clientNonce = decode32(frame.decodeOrAbort<PairReveal>().nonce)
-        if (!sha256(clientNonce).contentEquals(commit)) throw protocolAbort()
+        if (firstHello.nonce != null || firstHello.commit != null) throw protocolAbort()
+        ch.sendOrAbort(helloFrame(local, commit = Base64.Default.encode(sha256(nonce))))
+        val clientNonce = readReveal(ch)
+        // nonceS leaves only now, after nonceC is fixed.
+        ch.sendOrAbort(revealFrame(nonce))
         val code = PairingCode.derive(peerFp, localFp, clientNonce, nonce)
         val peerName = capDeviceName(firstHello.deviceName)
         confirmPhase(ch, TrustedPeer(firstHello.deviceId, peerName, peerFp.hex)) {
@@ -174,6 +182,16 @@ object PairingSession {
         return frame.decodeOrAbort<PairConfirm>().accepted
     }
 
+    /** The peer's next frame as a PAIR_REVEAL nonce of 32 bytes, or aborts with "protocol". */
+    private suspend fun readReveal(ch: FrameChannel): ByteArray {
+        val frame = ch.receiveOrAbort()
+        if (frame.type != FrameType.PAIR_REVEAL) throw protocolAbort()
+        return decode32(frame.decodeOrAbort<PairReveal>().nonce)
+    }
+
+    private fun revealFrame(nonce: ByteArray): Frame =
+        jsonFrame(FrameType.PAIR_REVEAL, PairReveal(Base64.Default.encode(nonce)))
+
     /** Aborts with "version" or "protocol" unless [hello] is a pairing HELLO of our version. */
     private fun checkPairHello(hello: Hello) {
         if (hello.protocolVersion != PROTOCOL_VERSION) throw SessionAbort("version", notifyPeer = true)
@@ -194,7 +212,7 @@ object PairingSession {
 
     private fun protocolAbort() = SessionAbort("protocol", notifyPeer = true)
 
-    private fun helloFrame(local: LocalInfo, nonce: String? = null, commit: String? = null): Frame = jsonFrame(
+    private fun helloFrame(local: LocalInfo, commit: String? = null): Frame = jsonFrame(
         FrameType.HELLO,
         Hello(
             protocolVersion = PROTOCOL_VERSION,
@@ -202,7 +220,6 @@ object PairingSession {
             deviceName = local.deviceName,
             platform = local.platform,
             intent = Intent.pair,
-            nonce = nonce,
             commit = commit,
         ),
     )

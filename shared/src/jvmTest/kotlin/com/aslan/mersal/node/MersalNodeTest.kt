@@ -53,6 +53,7 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -537,6 +538,54 @@ class MersalNodeTest {
         stopping.await()
         delay(300)
         assertNull(a.discovery.advert)
+    }
+
+    @Test
+    fun repeatedAbortedPairAttemptsFromSameIpAreThrottled() = blocking {
+        val now = AtomicLong(0)
+        val b = TestNode("B")
+        b.node.pairThrottle = PairingThrottle(clockMs = { now.get() })
+        b.start()
+        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+        val hello = jsonFrame(FrameType.HELLO, Hello(1, other.deviceId, "Prober", "test", Intent.pair))
+
+        /** Sends a pair HELLO and returns B's reply; closing then aborts the attempt before the reveals. */
+        suspend fun probe(): Frame? =
+            TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
+                conn.send(hello)
+                conn.receive().also { reply ->
+                    if (reply?.type == FrameType.ERROR) assertNull(conn.receive(), "closed after the refusal")
+                }
+            }
+
+        suspend fun awaitFailures(n: Int) =
+            b.events.awaitValue { list -> list.filterIsInstance<NodeEvent.Error>().takeIf { it.size == n } }
+
+        repeat(3) { i ->
+            assertEquals(FrameType.HELLO, probe()?.type, "attempt ${i + 1} is served")
+            awaitFailures(i + 1)
+        }
+        // The fourth attempt within the minute is refused before any commitment is sent.
+        val refused = probe()
+        assertEquals(FrameType.ERROR, refused?.type)
+        assertEquals("busy", refused!!.decode<ErrorMsg>().code)
+        now.set(59_999)
+        assertEquals(FrameType.ERROR, probe()?.type, "still refused within the block")
+        now.set(60_000)
+        assertEquals(FrameType.HELLO, probe()?.type, "served again after the block")
+        awaitFailures(4)
+
+        // Attempts that reach the confirm phase (the user saw a prompt) are not counted.
+        val answers = b.autoAnswerPairing(false)
+        repeat(3) {
+            val result = TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
+                PairingSession.runClient(conn, LocalInfo(other.deviceId, "Prober", "test"), other.fingerprint, conn.peerFingerprint) { true }
+            }
+            assertEquals(PairingResult.Failed("peer_rejected"), result)
+        }
+        answers.cancel()
+        assertEquals(FrameType.HELLO, probe()?.type)
+        assertNull(b.node.pairingPrompt.value)
     }
 
     /** A fresh EC identity whose self-signed certificate has CN=[cn]. */

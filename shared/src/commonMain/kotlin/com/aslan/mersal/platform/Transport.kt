@@ -13,6 +13,9 @@ interface SecureConnection : FrameChannel {
      * transport cannot tell. Callers tie the peer's claimed deviceId to its certificate with it.
      */
     val peerDeviceId: String? get() = null
+
+    /** The peer's IP address as text, or null if the transport cannot tell. Used for rate limits. */
+    val remoteAddress: String? get() = null
 }
 
 /** A bound listening endpoint. Closing it stops accepting new connections. */

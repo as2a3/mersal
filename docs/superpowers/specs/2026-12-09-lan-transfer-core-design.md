@@ -60,10 +60,11 @@ Each frame is `type: u8`, `length: u32 big-endian`, then `payload` (`length` byt
   it raises `ProtocolException`.
 - JSON messages:
   - `Hello{protocolVersion:Int=1, deviceId, deviceName, platform, intent:"pair"|"transfer", nonce:String?, commit:String?}`.
-    For intent=pair the client's HELLO carries `commit` = base64(SHA-256(nonceC)) and no nonce;
-    the server's HELLO carries `nonce` = base64 of its 32 random bytes (nonceS).
+    For intent=pair the client's HELLO carries neither `nonce` nor `commit`; the server's HELLO
+    carries `commit` = base64(SHA-256(nonceS)), where nonceS is 32 random bytes, and no nonce.
     A received `deviceName` is cut to 64 chars.
-  - `PairReveal{nonce:String}`, base64 of the client's 32-byte nonceC.
+  - `PairReveal{nonce:String}`, base64 of a 32-byte nonce. Both sides send one, in order: the
+    client's nonceC first, then the server's nonceS.
   - `PairConfirm{accepted:Boolean}`
   - `Offer{transferId, items:[OfferItem]}` with `OfferItem{name, size:Long, mime, kind:"file"|"text"|"link", text:String?}`. For text/link, the content is in `text` and `size` is its UTF-8 byte length.
   - `Reject{reason:"declined"|"untrusted"|"busy"}`
@@ -73,25 +74,42 @@ Each frame is `type: u8`, `length: u32 big-endian`, then `payload` (`length` byt
 
 ## Pairing
 
-1. The client connects and sends HELLO(intent=pair, commit=SHA-256(nonceC)). The server checks
-   that the commit decodes to 32 bytes (else ERROR{protocol}) and replies HELLO(intent=pair, nonceS).
-2. The client sends PAIR_REVEAL{nonceC}. The server checks SHA-256(nonceC) == commit; on a
-   mismatch it sends ERROR{protocol} and fails with "protocol". No code is computed or shown
-   before this check.
-3. Both sides compute `code = u32be(SHA-256(fpC ‖ fpS ‖ nonceC ‖ nonceS)[0..4]) mod 10000`,
+The server (the responder) commits first, as in Bluetooth Secure Simple Pairing:
+
+1. The client connects and sends HELLO(intent=pair) with no nonce and no commit. A pair HELLO
+   that carries either is answered with ERROR{protocol}.
+2. The server picks nonceS (32 random bytes) and replies HELLO(intent=pair, commit=base64(SHA-256(nonceS))).
+3. The client checks that the commit decodes to 32 bytes (else ERROR{protocol}) and sends
+   PAIR_REVEAL{nonceC}.
+4. The server checks that nonceC is 32 bytes (else ERROR{protocol}) and only then sends
+   PAIR_REVEAL{nonceS}. It never sends nonceS before it has nonceC.
+5. The client checks SHA-256(nonceS) == commit; on a mismatch it sends ERROR{protocol} and fails
+   with "protocol". Neither side computes or shows a code before both reveals.
+6. Both sides compute `code = u32be(SHA-256(fpC ‖ fpS ‖ nonceC ‖ nonceS)[0..4]) mod 10000`,
    zero-padded to 4 digits. fp is the raw 32 bytes and C is always the connecting side.
-4. Each side shows the code and asks the user. Each sends PAIR_CONFIRM{accepted}.
-5. Pairing succeeds only if both accepted. Each side then stores
+7. Each side shows the code and asks the user. Each sends PAIR_CONFIRM{accepted}.
+8. Pairing succeeds only if both accepted. Each side then stores
    `TrustedPeer{deviceId, name, fingerprint}` (the fingerprint observed in TLS).
    Re-pairing the same deviceId replaces the old entry. If that deviceId is already trusted
    under a different fingerprint, the pairing dialog warns "This will replace your existing
    pairing with <name>".
 
-Why commit/reveal: the code has only 10^4 values. If the client sent nonceC in the clear
-before the server chose nonceS, a man in the middle could read nonceC and try about 10^4
-nonces until both victims see the same code. With the commitment the server (or a man in
-the middle) must fix nonceS before learning nonceC, and the client's nonce is bound to the
-commitment, so a forced match succeeds with probability only 1/10^4 per attempt.
+Why commit/reveal: the code has only 10^4 values. If one side could choose its nonce after
+seeing the other's, a man in the middle could try about 10^4 nonces until both victims see the
+same code. With the commitment nonceS is fixed before nonceC is known, and nonceC is fixed
+before nonceS is revealed, so a forced match succeeds with probability only 1/10^4 per attempt.
+
+Why the responder commits: with the client committing, a man in the middle posing as a client
+could learn the server's nonce, compute the server's code and abort before revealing, without
+the server's user ever seeing a prompt; about 10^4 such silent attempts let it match the code
+the real client already shows. With the responder committing, every attempt in which an
+attacker learns a code is visible to a user: the server reveals nonceS only after receiving
+nonceC and then shows its prompt, and the client side is the user-initiated one, so a failed
+attempt there needs the user to press Pair again and is reported to them.
+
+Rate limit (defense in depth): an incoming pair attempt that ends before the confirm phase
+(no prompt reached the local user) counts as a failure for the remote IP. After 3 failures
+within 60 s, pair HELLOs from that IP are answered ERROR{code:"busy"} and closed for 60 s.
 
 ## Transfer
 

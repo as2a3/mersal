@@ -35,7 +35,10 @@ fun capDeviceName(name: String): String {
     return name.substring(0, end)
 }
 
-/** The client's pairing nonce, revealed after the server chose its own; base64 of 32 bytes. */
+/**
+ * A pairing nonce, base64 of 32 bytes: the client's nonceC after the server committed to nonceS,
+ * then the server's nonceS, which must match that commitment.
+ */
 @Serializable
 data class PairReveal(val nonce: String)
 
