@@ -3,6 +3,7 @@ package com.aslan.mersal.platform
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFilePosixPermissions
 import platform.Foundation.NSString
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.create
@@ -26,6 +27,8 @@ import kotlin.test.assertTrue
 class SharedContainerTest {
 
     private class Fixture(val old: KeychainKeyStore, val shared: KeychainKeyStore, val oldDir: String, val newDir: String) {
+        val marker = migrationMarkerPath(newDir)
+
         /** Every item of this service in every group the test binary can see, by kind. */
         fun groups(item: KeychainItem): List<String> = KeychainKeyStore(old.service).itemGroups(item)
 
@@ -103,6 +106,7 @@ class SharedContainerTest {
         assertEquals(MigrationResult.NothingToMigrate, migrateToShared(oldDir, newDir, old, shared))
 
         assertEquals("changed after migration", read("$newDir/trust.json"), "an existing shared file is never overwritten")
+        assertEquals("stale", read("$oldDir/trust.json"), "an old file that was not copied in this run is left alone")
         assertExactlyOneIdentityInSharedGroup()
         assertEquals(before.fingerprint, shared.loadOrCreate().fingerprint)
     }
@@ -112,7 +116,7 @@ class SharedContainerTest {
         val before = old.loadOrCreate()
         write("$oldDir/trust.json", "trust")
         write("$oldDir/settings.json", "settings")
-        migrateKeychain(old, shared) // steps 1-2 only, then "crash"
+        migrateKeychain(old, shared, marker) // steps 1-2 only, then "crash"
         assertFalse(exists("$newDir/trust.json"))
 
         migrateToShared(oldDir, newDir, old, shared)
@@ -175,21 +179,107 @@ class SharedContainerTest {
         write("$oldDir/trust.json", "trust")
         old.moveItem(KeychainItem.DeviceId, OLD_GROUP, SHARED_GROUP) // an earlier run got this far
 
-        val e = assertFailsWith<MigrationException> { migrateKeychain(old, shared, verify = { null }) }
+        val e = assertFailsWith<MigrationException> { migrateKeychain(old, shared, marker, verify = { null }) }
 
         assertTrue(e.identityRestored)
         for (item in KeychainItem.entries) assertEquals(listOf(OLD_GROUP), groups(item), "$item")
         val restored = KeychainKeyStore(old.service, OLD_GROUP).loadExisting()
         assertEquals(before.deviceId, restored?.deviceId)
         assertEquals(before.fingerprint, restored?.fingerprint)
+        assertFalse(exists(marker), "a successful move-back removes the marker")
         // The next run tries again from the start.
         assertEquals(MigrationResult.Migrated, migrateToShared(oldDir, newDir, old, shared))
         assertEquals(before.fingerprint, shared.loadOrCreate().fingerprint)
         assertExactlyOneIdentityInSharedGroup()
     }
 
+    /** Every item moved and the marker written, as if the process died before verification finished. */
+    private fun Fixture.movedAllThenDied(origin: String = OLD_GROUP): IosIdentity {
+        val before = old.loadOrCreate()
+        writeMigrationMarker(marker, KeychainItem.entries.associateWith { origin })
+        for (item in KeychainItem.entries) old.moveItem(item, OLD_GROUP, SHARED_GROUP)
+        return before
+    }
+
     @Test
-    fun nothingToMigrateWithoutAnOldIdentity()= withFixture("nothingToMigrate") {
+    fun pendingMarkerIsVerifiedEvenWithNothingLeftToMove() = withFixture("pendingMarkerVerified") {
+        val before = movedAllThenDied()
+
+        assertEquals(MigrationResult.Migrated, migrateToShared(oldDir, newDir, old, shared))
+
+        assertFalse(exists(marker))
+        assertEquals(before.fingerprint, shared.loadOrCreate().fingerprint)
+        assertExactlyOneIdentityInSharedGroup()
+    }
+
+    @Test
+    fun pendingMarkerWithFailingVerifyMovesBack() = withFixture("pendingMarkerFailingVerify") {
+        val before = movedAllThenDied()
+
+        val e = assertFailsWith<MigrationException> { migrateKeychain(old, shared, marker, verify = { null }) }
+
+        assertTrue(e.identityRestored)
+        for (item in KeychainItem.entries) assertEquals(listOf(OLD_GROUP), groups(item), "$item")
+        assertFalse(exists(marker))
+        assertEquals(before.fingerprint, KeychainKeyStore(old.service, OLD_GROUP).loadExisting()?.fingerprint)
+    }
+
+    @Test
+    fun verifyThatThrowsMovesBack() = withFixture("verifyThrows") {
+        val before = movedAllThenDied()
+
+        val e = assertFailsWith<MigrationException> {
+            migrateKeychain(old, shared, marker, verify = { throw KeychainException(-1, "verify") })
+        }
+
+        assertTrue(e.identityRestored)
+        for (item in KeychainItem.entries) assertEquals(listOf(OLD_GROUP), groups(item), "$item")
+        assertFalse(exists(marker))
+        assertEquals(before.fingerprint, KeychainKeyStore(old.service, OLD_GROUP).loadExisting()?.fingerprint)
+    }
+
+    @Test
+    fun failedMoveBackKeepsTheMarkerAndTheNextRunRetries() = withFixture("failedMoveBack") {
+        // The recorded origin is a group this binary is not entitled to, so moving back fails.
+        val before = movedAllThenDied(origin = "com.aslan.mersal.not-entitled")
+
+        val e = assertFailsWith<MigrationException> { migrateKeychain(old, shared, marker, verify = { null }) }
+
+        assertFalse(e.identityRestored)
+        assertTrue(exists(marker), "the marker stays until the identity is verified or moved back")
+        assertExactlyOneIdentityInSharedGroup()
+        // The next run does not report NothingToMigrate: it verifies (now successfully) and finishes.
+        assertEquals(MigrationResult.Migrated, migrateToShared(oldDir, newDir, old, shared))
+        assertFalse(exists(marker))
+        assertEquals(before.fingerprint, shared.loadOrCreate().fingerprint)
+    }
+
+    @Test
+    fun stateFileFailureIsReportedSeparatelyAndKeepsOldFiles() = withFixture("stateFileFailure") {
+        val before = old.loadOrCreate()
+        write("$oldDir/trust.json", "trust")
+        write("$oldDir/settings.json", "settings")
+        chmod("$oldDir/settings.json", 0) // unreadable: its copy fails
+
+        try {
+            assertFailsWith<StateFileMigrationException> { migrateToShared(oldDir, newDir, old, shared) }
+        } finally {
+            chmod("$oldDir/settings.json", 420) // 0644
+        }
+
+        assertEquals("trust", read("$oldDir/trust.json"), "no old file is deleted unless every copy succeeded")
+        assertEquals("settings", read("$oldDir/settings.json"))
+        assertFalse(exists("$newDir/settings.json"))
+        assertEquals(before.fingerprint, shared.loadExisting()?.fingerprint, "the identity step finished and verified")
+        assertFalse(exists(marker))
+        // The next run copies what is missing.
+        migrateToShared(oldDir, newDir, old, shared)
+        assertEquals("settings", read("$newDir/settings.json"))
+        assertEquals("trust", read("$newDir/trust.json"))
+    }
+
+    @Test
+    fun nothingToMigrateWithoutAnOldIdentity() = withFixture("nothingToMigrate") {
         assertEquals(MigrationResult.NothingToMigrate, migrateToShared(oldDir, newDir, old, shared))
         for (item in KeychainItem.entries) assertEquals(emptyList(), groups(item), "$item")
         assertNull(shared.loadExisting())
@@ -208,6 +298,10 @@ class SharedContainerTest {
     }
 
     private fun read(path: String): String? = NSString.stringWithContentsOfFile(path, NSUTF8StringEncoding, null)
+
+    private fun chmod(path: String, mode: Int) {
+        assertTrue(NSFileManager.defaultManager.setAttributes(mapOf(NSFilePosixPermissions to mode), ofItemAtPath = path, error = null))
+    }
 
     private fun exists(path: String) = NSFileManager.defaultManager.fileExistsAtPath(path)
 

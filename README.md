@@ -28,8 +28,10 @@ Use the run configurations provided by the run widget in your IDE's toolbar. You
     capability with `group.com.aslan.mersal` (Xcode's automatic signing registers both when the team allows it).
   - On first launch after this change the app moves its existing identity (Keychain) and `trust.json` /
     `settings.json` (Application Support) into the shared group and App Group container, keeping the same device
-    ID, so paired devices do not need to pair again. If the App Group is unavailable, it logs that and keeps
-    using its own storage.
+    ID, so paired devices do not need to pair again. If the App Group is unavailable, it logs that and uses
+    Application Support for its state files; its identity is still found in any of its keychain groups (a new one
+    would be created in the shared group, the app's default). If a migration that already happened can no longer
+    be reached, the app says so instead of silently showing no pairings.
 
 ### Running tests
 
