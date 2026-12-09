@@ -21,6 +21,15 @@ Use the run configurations provided by the run widget in your IDE's toolbar. You
   - Hot reload: `./gradlew :desktopApp:hotRun --auto`
   - Standard run: `./gradlew :desktopApp:run`
 - iOS app: open the [/iosApp](./iosApp) directory in Xcode and run it from there.
+  - The app carries the App Group `group.com.aslan.mersal` and the keychain access group
+    `$(AppIdentifierPrefix)com.aslan.mersal.shared` (`iosApp/iosApp/iosApp.entitlements`), so that the share
+    extension shares its identity, pairings and settings. Simulator builds need no signing team. A real device
+    needs `TEAM_ID` set in `iosApp/Configuration/Config.xcconfig`, and that team's App ID must have the App Groups
+    capability with `group.com.aslan.mersal` (Xcode's automatic signing registers both when the team allows it).
+  - On first launch after this change the app moves its existing identity (Keychain) and `trust.json` /
+    `settings.json` (Application Support) into the shared group and App Group container, keeping the same device
+    ID, so paired devices do not need to pair again. If the App Group is unavailable, it logs that and keeps
+    using its own storage.
 
 ### Running tests
 

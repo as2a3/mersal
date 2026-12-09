@@ -17,6 +17,11 @@ import com.aslan.mersal.node.IosNodePlatform
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.KeychainException
 import com.aslan.mersal.platform.KeychainKeyStore
+import com.aslan.mersal.platform.MigrationException
+import com.aslan.mersal.platform.migrateToShared
+import com.aslan.mersal.platform.nwLog
+import com.aslan.mersal.platform.sharedKeychainGroup
+import com.aslan.mersal.platform.sharedStateDir
 import com.aslan.mersal.ui.IosFilePicker
 import com.aslan.mersal.ui.IosPlatformActions
 import com.aslan.mersal.ui.MersalViewModel
@@ -48,10 +53,11 @@ import platform.UIKit.UIViewController
  */
 private class IosApp {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val storage = appStorage()
     private val platform = IosNodePlatform(
-        stateDir = appDirectory(NSApplicationSupportDirectory),
+        stateDir = storage.stateDir,
         saveDir = appDirectory(NSDocumentDirectory),
-        keyStore = KeychainKeyStore(),
+        keyStore = storage.keyStore,
     )
     private val discovery: Discovery = NonFatalDiscovery(platform.discovery()) { e ->
         viewModel.reportError("Discovery could not start: ${e.message ?: e::class.simpleName}")
@@ -62,7 +68,7 @@ private class IosApp {
     val viewModel: MersalViewModel = MersalViewModel(node, IosPlatformActions(), scope)
     val picker = IosFilePicker { viewModel.reportError(it) }
 
-    private val _startError = MutableStateFlow<String?>(null)
+    private val _startError = MutableStateFlow(storage.error)
 
     /** Why the node could not start (e.g. the Keychain refused), or null. */
     val startError: StateFlow<String?> = _startError.asStateFlow()
@@ -93,7 +99,8 @@ private class IosApp {
                 }
             }
         }
-        scope.launch {
+        // A failed migration must not start the node: loading the shared store could then make a new identity.
+        if (storage.error == null) scope.launch {
             try {
                 node.start()
             } catch (e: CancellationException) {
@@ -128,6 +135,42 @@ private class NonFatalDiscovery(
 }
 
 private val app by lazy { IosApp() }
+
+/** Where the identity and state files live; [error] is set if the node must not start. */
+private class AppStorage(val stateDir: String, val keyStore: KeychainKeyStore, val error: String? = null)
+
+/**
+ * The App Group dir and shared keychain group (shared with the share extension) when both are
+ * available, after migrating the app's earlier state into them; otherwise the app's own
+ * Application Support dir and default keychain group, unchanged (also when a failed migration moved
+ * the identity back there).
+ */
+private fun appStorage(): AppStorage {
+    val oldDir = appDirectory(NSApplicationSupportDirectory)
+    val oldStore = KeychainKeyStore()
+    val sharedDir = sharedStateDir()
+    val group = sharedKeychainGroup()
+    if (sharedDir == null || group == null) {
+        nwLog("shared storage unavailable (App Group dir: $sharedDir, keychain group: $group); using the app's own")
+        return AppStorage(oldDir, oldStore)
+    }
+    val sharedStore = KeychainKeyStore(accessGroup = group)
+    return try {
+        nwLog("storage migration to $group: ${migrateToShared(oldDir, sharedDir, oldStore, sharedStore)}")
+        AppStorage(sharedDir, sharedStore)
+    } catch (e: MigrationException) {
+        nwLog("storage migration to $group failed: ${e.message}")
+        if (!e.identityRestored) {
+            AppStorage(sharedDir, sharedStore, "Could not move this device's identity to shared storage (${e.message}).")
+        } else {
+            AppStorage(oldDir, oldStore) // the identity is back where it was; the next launch tries again
+        }
+    } catch (e: Exception) {
+        nwLog("storage migration to $group failed: $e")
+        val reason = (e as? KeychainException)?.let { "OSStatus ${it.status}" } ?: e.message ?: e::class.simpleName
+        AppStorage(sharedDir, sharedStore, "Could not move this device's identity to shared storage ($reason).")
+    }
+}
 
 fun MainViewController(): UIViewController = ComposeUIViewController {
     val error by app.startError.collectAsState()
