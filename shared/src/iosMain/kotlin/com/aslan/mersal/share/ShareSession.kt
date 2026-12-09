@@ -108,8 +108,9 @@ internal class ShareStorage(val stateDir: String, val loadIdentity: () -> IosIde
  * state). The API is for Swift: no Flow or suspend, every callback runs on the main queue, and an
  * exception thrown by a callback is logged, never propagated.
  *
- * Use: [start], then [observeDevices] and [send]; [close] when the extension finishes. After
- * [close], no callback is called any more.
+ * Use: construct it on the main thread, [start], then [observeDevices] and [send]. Always [close]
+ * it when the extension finishes: the session holds the Swift callbacks (and whatever they capture,
+ * e.g. the view model) until then. After [close], nothing starts and no callback is called any more.
  *
  * [start] reports exactly one [ShareState]. It is [ShareState.NeedsSetup] (message [SETUP_MESSAGE])
  * while the app has not marked the shared storage ready, while a keychain migration is pending (the
@@ -141,9 +142,12 @@ class ShareSession internal constructor(
     /** The [start] work, which [close] lets finish before it stops the node. */
     private val startJob = AtomicReference<Job?>(null)
 
-    /** Opens the shared state and starts browsing; reports the outcome once through [onState]. Call once. */
+    /**
+     * Opens the shared state and starts browsing; reports the outcome once through [onState]. Only
+     * the first call does anything: later calls, and calls after [close], are no-ops.
+     */
     fun start(onState: (ShareState) -> Unit) {
-        if (!started.compareAndSet(false, true)) return deliver { onState(ShareState.Failed("Already started")) }
+        if (closed.load() || !started.compareAndSet(false, true)) return
         startJob.store(scope.launch {
             val state = try {
                 open()
@@ -191,6 +195,7 @@ class ShareSession internal constructor(
      * changes (an empty list until [start] has succeeded).
      */
     fun observeDevices(callback: (List<ShareDevice>) -> Unit): Cancellable {
+        if (closed.load()) return NotObserving
         val active = AtomicBoolean(true)
         val job = scope.launch {
             node.flatMapLatest { it?.nearby ?: flowOf(emptyList()) }
@@ -208,32 +213,48 @@ class ShareSession internal constructor(
 
     /**
      * Sends [items] to the paired device [deviceId]. [onProgress] gets the fraction (0..1) of file
-     * bytes sent; [onDone] is called exactly once: null on success, else a message ([CANCELLED] after
-     * [cancel]). Files are streamed from disk, never read into memory. One send at a time.
+     * bytes sent; [onDone] is called exactly once (unless the session is closed first): null on
+     * success, else a message ([CANCELLED] after [cancel]). Files are streamed from disk, never read
+     * into memory. One send at a time. After [close], nothing is sent and nothing is called.
      */
     fun send(deviceId: String, items: List<ShareItem>, onProgress: (Double) -> Unit, onDone: (String?) -> Unit) {
+        if (closed.load()) return
         val n = node.value ?: return deliver { onDone("Not ready") }
-        lateinit var job: Job
-        job = scope.launch(start = CoroutineStart.LAZY) {
-            var message: String? = CANCELLED
-            try {
-                message = run(n, deviceId, items, onProgress)
+        var outcome: Outcome? = null // Set by the body if it ran to the end; read after completion.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            outcome = try {
+                Outcome(run(n, deviceId, items, onProgress))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                message = e.message ?: e::class.simpleName ?: "Send failed"
-            } finally {
-                if (sendJob.load() === job) sendJob.store(null) // Only this send clears itself.
-                val result = message
-                deliver { onDone(result) }
+                Outcome(e.message ?: e::class.simpleName ?: "Send failed")
             }
         }
         if (!sendJob.compareAndSet(null, job)) {
             job.cancel()
             return deliver { onDone("Another send is in progress") }
         }
+        // Runs however the job ends, even if it is cancelled before its body ever runs.
+        job.invokeOnCompletion { cause ->
+            try {
+                if (sendJob.load() === job) sendJob.store(null) // Only this send clears itself.
+                val ended = outcome
+                val message = when {
+                    ended != null -> ended.message
+                    cause is CancellationException -> CANCELLED
+                    else -> "Send failed: ${cause ?: "unknown error"}" // e.g. a non-Exception Throwable
+                }
+                deliver { onDone(message) }
+            } catch (e: Throwable) {
+                nwLog("share session: send completion failed: $e")
+            }
+        }
+        if (closed.load()) job.cancel() // close() ran meanwhile and may have missed this job.
         job.start()
     }
+
+    /** How a send's body ended: [message] null is success. */
+    private class Outcome(val message: String?)
 
     /** Sends; returns null on success, else the message for onDone. */
     private suspend fun run(n: MersalNode, deviceId: String, items: List<ShareItem>, onProgress: (Double) -> Unit): String? {
@@ -312,6 +333,11 @@ class ShareSession internal constructor(
         /** [send]'s onDone message after [cancel]. */
         const val CANCELLED = "Cancelled"
     }
+}
+
+/** What [ShareSession.observeDevices] returns after close: there is nothing to stop. */
+private object NotObserving : Cancellable {
+    override fun cancel() = Unit
 }
 
 /** A key store that hands out an identity already loaded; it never creates one. */

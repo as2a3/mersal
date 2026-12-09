@@ -127,6 +127,9 @@ class ShareSessionTest {
         val devices = mutableListOf<List<ShareDevice>>()
         val progress = mutableListOf<Double>()
         var done: Result? = null
+
+        /** Every onDone call; a send must produce exactly one. */
+        var doneCalls = 0
         var offMain = 0
 
         class Result(val message: String?)
@@ -148,7 +151,7 @@ class ShareSessionTest {
 
         fun onDone(message: String?) {
             if (!NSThread.isMainThread) offMain++
-            check(done == null) { "onDone called twice" }
+            doneCalls++
             done = Result(message)
         }
     }
@@ -192,8 +195,12 @@ class ShareSessionTest {
         }
 
         fun send(session: ShareSession, items: List<ShareItem>): String? {
+            recorder.done = null
+            val calls = recorder.doneCalls
             session.send(peer.deviceId, items, recorder::onProgress, recorder::onDone)
-            return awaitMain("onDone", 120.seconds) { recorder.done }.message
+            val message = awaitMain("onDone", 120.seconds) { recorder.done }.message
+            assertEquals(calls + 1, recorder.doneCalls, "onDone exactly once")
+            return message
         }
 
         fun savedFiles(): List<String> =
@@ -335,7 +342,6 @@ class ShareSessionTest {
                 assertEquals(emptyList(), savedFiles(), "nothing kept on the peer")
 
                 // The session stays usable.
-                recorder.done = null
                 assertNull(send(session, listOf(ShareItem.textItem("after cancel"))))
                 awaitMain("text") { peerEvents.value.firstOrNull { it == NodeEvent.Received("Phone", ReceivedItem.Text("after cancel")) } }
             } finally {
@@ -446,6 +452,127 @@ class ShareSessionTest {
             pump(1.seconds)
             val files = NSFileManager.defaultManager.contentsOfDirectoryAtPath(sharedDir, null)
             assertEquals(listOf(".storage-ready"), files)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun neverCreatesStateFilesAfterASuccessfulSend() = withFixture("neverCreatesStateFilesAfterASuccessfulSend") {
+        val trustBefore = readFile("$sharedDir/trust.json")
+        val session = session()
+        try {
+            startReady(session)
+            awaitPeerDevice(session)
+            assertNull(send(session, listOf(ShareItem.textItem("x"))))
+            session.close()
+            pump(1.seconds)
+            val files = NSFileManager.defaultManager.contentsOfDirectoryAtPath(sharedDir, null)?.map { it as String }?.sorted()
+            assertEquals(listOf(".storage-ready", "trust.json"), files)
+            assertContentEquals(trustBefore, readFile("$sharedDir/trust.json"))
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun cancelRightAfterSendStillCallsOnDoneOnce() = withFixture("cancelRightAfterSendStillCallsOnDoneOnce") {
+        val session = session()
+        try {
+            startReady(session)
+            awaitPeerDevice(session)
+            repeat(30) { i ->
+                recorder.done = null
+                val calls = recorder.doneCalls
+                session.send(peer.deviceId, listOf(ShareItem.textItem("t$i")), recorder::onProgress, recorder::onDone)
+                session.cancel() // Usually before the send is even dispatched.
+                val message = awaitMain("onDone $i", 10.seconds) { recorder.done }.message
+                assertTrue(message == null || message == ShareSession.CANCELLED, "run $i: $message")
+                pump(0.05.seconds)
+                assertEquals(calls + 1, recorder.doneCalls, "run $i: onDone exactly once")
+            }
+            // Not stuck: the next send works.
+            assertNull(send(session, listOf(ShareItem.textItem("after"))))
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun cancelWithNothingInFlightDoesNothing() = withFixture("cancelWithNothingInFlightDoesNothing") {
+        val session = session()
+        try {
+            session.cancel()
+            startReady(session)
+            awaitPeerDevice(session)
+            session.cancel()
+            assertNull(send(session, listOf(ShareItem.textItem("x"))))
+            session.cancel()
+            pump(0.2.seconds)
+            assertEquals(1, recorder.doneCalls)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun secondStartIsANoOp() = withFixture("secondStartIsANoOp") {
+        val session = session()
+        try {
+            startReady(session)
+            session.start(recorder::onState)
+            pump(0.5.seconds)
+            assertEquals(1, recorder.states.size, "${recorder.states}")
+            awaitPeerDevice(session)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun closeDuringSendEndsItAndNothingStartsAfterwards() {
+        val gate = Gate()
+        withFixture("closeDuringSendEndsItAndNothingStartsAfterwards", gate) {
+            val session = session()
+            try {
+                startReady(session)
+                awaitPeerDevice(session)
+                val file = "$root/big.bin"
+                writeRandomFile(file, 20 * 1024 * 1024)
+                session.send(peer.deviceId, listOf(ShareItem.fileItem(file, "big.bin", null)), recorder::onProgress, recorder::onDone)
+                awaitMain("peer receiving") { gate.hit.load().takeIf { it } }
+
+                session.close()
+                gate.open()
+                val error = awaitMain("peer error", 5.seconds) { peerEvents.value.firstOrNull { it is NodeEvent.Error } }
+                assertTrue("failed" in (error as NodeEvent.Error).message, error.message)
+
+                // After close: no transfer starts and no callback runs.
+                session.send(peer.deviceId, listOf(ShareItem.textItem("late")), recorder::onProgress, recorder::onDone)
+                val late = mutableListOf<List<ShareDevice>>()
+                session.observeDevices { late += it }
+                session.start(recorder::onState)
+                pump(1.seconds)
+                assertEquals(0, recorder.doneCalls)
+                assertEquals(emptyList(), late)
+                assertEquals(1, recorder.states.size)
+                assertTrue(peerEvents.value.none { it is NodeEvent.Received }, "${peerEvents.value}")
+                assertEquals(emptyList(), savedFiles())
+            } finally {
+                session.close()
+            }
+        }
+    }
+
+    @Test
+    fun deviceLeavingIsRemovedFromTheList() = withFixture("deviceLeavingIsRemovedFromTheList") {
+        val session = session(manualPeer = null)
+        discovery.peers.value = listOf(peerEndpoint())
+        try {
+            startReady(session)
+            awaitPeerDevice(session)
+            discovery.peers.value = emptyList()
+            awaitMain("peer gone") { recorder.devices.last().takeIf { it.isEmpty() } }
         } finally {
             session.close()
         }

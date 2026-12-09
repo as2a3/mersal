@@ -306,12 +306,14 @@ class SharedContainerTest {
     }
 
     @Test
-    fun appRefusesItsOwnStorageOnceItUsedTheSharedOne() {
-        assertEquals(StoragePlan.Shared, storagePlan(sharedAvailable = true, usedSharedBefore = false))
-        assertEquals(StoragePlan.Shared, storagePlan(sharedAvailable = true, usedSharedBefore = true))
-        assertEquals(StoragePlan.Own, storagePlan(sharedAvailable = false, usedSharedBefore = false))
-        // A store without access group could create a new identity, deleting the shared one.
-        assertEquals(StoragePlan.Refuse, storagePlan(sharedAvailable = false, usedSharedBefore = true))
+    fun appRefusesItsOwnStorageOnceItMayHaveUsedTheSharedOne() {
+        for (started in listOf(false, true)) for (migrated in listOf(false, true)) for (ready in listOf(false, true)) {
+            val expected = if (started || migrated || ready) StoragePlan.Refuse else StoragePlan.Own
+            assertEquals(expected, storagePlanWithoutShared(started, migrated, ready), "started=$started migrated=$migrated ready=$ready")
+        }
+        // A half-finished migration (state files or verification failed) already counts.
+        assertEquals(StoragePlan.Refuse, storagePlanWithoutShared(migrationStarted = true, migrated = false, storageReady = false))
+        assertEquals(StoragePlan.Own, storagePlanWithoutShared(migrationStarted = false, migrated = false, storageReady = false))
     }
 
     private fun write(path: String, text: String) {

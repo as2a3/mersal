@@ -97,11 +97,8 @@ fun isStorageReady(stateDir: String): Boolean = NSFileManager.defaultManager.fil
 internal fun markStorageReady(stateDir: String): Boolean =
     NSString.create(string = "1\n").writeToFile(storageReadyFlagPath(stateDir), atomically = true, encoding = NSUTF8StringEncoding, error = null)
 
-/** Which storage the app starts on; see [storagePlan]. */
+/** What the app does when its shared storage is unavailable; see [storagePlanWithoutShared]. */
 internal enum class StoragePlan {
-    /** The App Group dir and the shared keychain group (after migrating into them). */
-    Shared,
-
     /** The app's own Application Support dir and a keychain store without access group. */
     Own,
 
@@ -110,18 +107,16 @@ internal enum class StoragePlan {
 }
 
 /**
- * [StoragePlan.Shared] when the shared storage is available. Otherwise the app's own storage, unless
- * the app has used the shared storage before ([usedSharedBefore]: the migrated flag in its defaults,
- * or the storage-ready flag in the App Group): then its identity is in the shared group, and a store
- * without access group would not see it there if the group is not entitled. Its loadOrCreate would
- * then create a new identity, and create() deletes the service's items in every group it can reach,
- * so the identity would be lost. The app shows an error instead.
+ * The plan when the App Group dir or the shared keychain group is unavailable: the app's own
+ * storage, unless the app may have put its identity in the shared group before. That is so once a
+ * migration has started ([migrationStarted]: even a half-finished one may have moved the identity),
+ * after a completed one ([migrated]), or when the App Group dir carries the storage-ready flag
+ * ([storageReady]). A store without access group might then not see that identity (the group is not
+ * entitled now); its loadOrCreate would create a new one, and create() deletes the service's items
+ * in every group it can reach, so the identity would be lost. The app shows an error instead.
  */
-internal fun storagePlan(sharedAvailable: Boolean, usedSharedBefore: Boolean): StoragePlan = when {
-    sharedAvailable -> StoragePlan.Shared
-    usedSharedBefore -> StoragePlan.Refuse
-    else -> StoragePlan.Own
-}
+internal fun storagePlanWithoutShared(migrationStarted: Boolean, migrated: Boolean, storageReady: Boolean): StoragePlan =
+    if (migrationStarted || migrated || storageReady) StoragePlan.Refuse else StoragePlan.Own
 
 /** Where [migrateKeychain] records a migration that is not verified yet. */
 internal fun migrationMarkerPath(stateDir: String) = "$stateDir/.keychain-migration-pending"

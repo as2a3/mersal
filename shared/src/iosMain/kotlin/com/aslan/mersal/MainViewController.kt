@@ -26,7 +26,7 @@ import com.aslan.mersal.platform.migrateToShared
 import com.aslan.mersal.platform.nwLog
 import com.aslan.mersal.platform.sharedKeychainGroup
 import com.aslan.mersal.platform.sharedStateDir
-import com.aslan.mersal.platform.storagePlan
+import com.aslan.mersal.platform.storagePlanWithoutShared
 import com.aslan.mersal.ui.IosFilePicker
 import com.aslan.mersal.ui.IosPlatformActions
 import com.aslan.mersal.ui.MersalViewModel
@@ -152,14 +152,18 @@ private class AppStorage(
 /** NSUserDefaults key set once the app's storage has been fully migrated to the shared storage. */
 private const val MIGRATED_KEY = "mersal.migratedToSharedStorage"
 
+/** NSUserDefaults key set before each migration run: the identity may be in the shared group from then on. */
+private const val MIGRATION_STARTED_KEY = "mersal.sharedStorageMigrationStarted"
+
 /**
  * The App Group dir and shared keychain group (shared with the share extension) when both are
  * available, after migrating the app's earlier state into them; then the storage-ready flag tells
- * the extension it may use them. Otherwise ([storagePlan]) the app's own Application Support dir and
+ * the extension it may use them. Otherwise ([storagePlanWithoutShared]) the app's own Application Support dir and
  * a keychain store without access group, which finds the identity in any of the app's groups; a new
  * identity would land in the app's default group, which is the shared group (first in the
- * entitlements). But if the app has used the shared storage before, the node does not start: that
- * store's create() could delete the shared identity.
+ * entitlements). But if the app may have used the shared storage before (a migration started,
+ * finished, or the storage-ready flag exists), the node does not start: that store's create() could
+ * delete the shared identity.
  *
  * - The migration failed but moved the identity back: the app's own storage, as before; the next
  *   launch tries again.
@@ -175,23 +179,29 @@ private fun appStorage(): AppStorage {
     val sharedDir = sharedStateDir()
     val group = sharedKeychainGroup()
     val defaults = NSUserDefaults.standardUserDefaults
-    val usedSharedBefore = defaults.boolForKey(MIGRATED_KEY) || (sharedDir != null && isStorageReady(sharedDir))
-    when (storagePlan(sharedAvailable = sharedDir != null && group != null, usedSharedBefore = usedSharedBefore)) {
-        StoragePlan.Shared -> Unit
-        StoragePlan.Own -> {
-            nwLog("shared storage unavailable (App Group dir: $sharedDir, keychain group: $group); using the app's own")
-            return AppStorage(oldDir, oldStore)
-        }
-        StoragePlan.Refuse -> {
-            nwLog("WARNING: shared storage unavailable (App Group dir: $sharedDir, keychain group: $group) after the app used it")
-            return AppStorage(
-                oldDir, oldStore,
-                "Its shared storage, which holds this device's identity and pairings, is unavailable. Reinstalling may fix it.",
-            )
+    if (sharedDir == null || group == null) {
+        val plan = storagePlanWithoutShared(
+            migrationStarted = defaults.boolForKey(MIGRATION_STARTED_KEY),
+            migrated = defaults.boolForKey(MIGRATED_KEY),
+            storageReady = sharedDir != null && isStorageReady(sharedDir),
+        )
+        return when (plan) {
+            StoragePlan.Own -> {
+                nwLog("shared storage unavailable (App Group dir: $sharedDir, keychain group: $group); using the app's own")
+                AppStorage(oldDir, oldStore)
+            }
+            StoragePlan.Refuse -> {
+                nwLog("WARNING: shared storage unavailable (App Group dir: $sharedDir, keychain group: $group) after the app used it")
+                AppStorage(
+                    oldDir, oldStore,
+                    "Its shared storage, which holds this device's identity and pairings, is unavailable. Reinstalling may fix it.",
+                )
+            }
         }
     }
-    if (sharedDir == null || group == null) error("unreachable: storagePlan said Shared")
     val sharedStore = KeychainKeyStore(accessGroup = group)
+    // Recorded first: from here on the identity may be in the shared group, even if this run fails.
+    defaults.setBool(true, MIGRATION_STARTED_KEY)
     return try {
         nwLog("storage migration to $group: ${migrateToShared(oldDir, sharedDir, oldStore, sharedStore)}")
         defaults.setBool(true, MIGRATED_KEY)
@@ -203,7 +213,9 @@ private fun appStorage(): AppStorage {
     } catch (e: MigrationException) {
         nwLog("storage migration to $group failed: ${e.message}")
         if (e.identityRestored) {
-            AppStorage(oldDir, oldStore) // the identity is back where it was; the next launch tries again
+            // The identity is back where it was and the shared group holds none; the next launch tries again.
+            if (!defaults.boolForKey(MIGRATED_KEY)) defaults.setBool(false, MIGRATION_STARTED_KEY)
+            AppStorage(oldDir, oldStore)
         } else {
             AppStorage(sharedDir, sharedStore, "Could not move this device's identity to shared storage (${e.message}).")
         }
