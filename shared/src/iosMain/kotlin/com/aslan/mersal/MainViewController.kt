@@ -1,5 +1,6 @@
 package com.aslan.mersal
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,6 +29,7 @@ import com.aslan.mersal.platform.nwLog
 import com.aslan.mersal.platform.sharedKeychainGroup
 import com.aslan.mersal.platform.sharedStateDir
 import com.aslan.mersal.platform.storagePlanWithoutShared
+import com.aslan.mersal.ui.theme.MersalTheme
 import com.aslan.mersal.ui.IosFilePicker
 import com.aslan.mersal.ui.IosPlatformActions
 import com.aslan.mersal.ui.MersalViewModel
@@ -235,9 +237,12 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
     val error by app.startError.collectAsState()
     val message = error
     if (message != null) {
-        MaterialTheme {
-            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text("Mersal could not start. $message")
+        MersalTheme {
+            Box(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Mersal could not start. $message", color = MaterialTheme.colorScheme.onBackground)
             }
         }
     } else {

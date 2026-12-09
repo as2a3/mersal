@@ -1,6 +1,14 @@
 package com.aslan.mersal
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import com.aslan.mersal.discovery.JmDnsDiscovery
@@ -9,6 +17,7 @@ import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.platform.outgoingFile
 import com.aslan.mersal.ui.MersalViewModel
+import com.aslan.mersal.ui.theme.MersalTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,7 +82,14 @@ fun main() {
     application {
         if (startError != null) {
             Window(onCloseRequest = ::exitApplication, title = "Mersal") {
-                Text("Mersal could not start: $startError")
+                MersalTheme {
+                    Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("Mersal could not start: $startError", color = MaterialTheme.colorScheme.onBackground)
+                    }
+                }
             }
         } else {
             Window(
