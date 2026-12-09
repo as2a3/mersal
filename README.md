@@ -30,6 +30,15 @@ Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
 - Desktop tests: `./gradlew :shared:jvmTest`
 - iOS tests: `./gradlew :shared:iosSimulatorArm64Test`
 
+### Automated interop check: iOS simulator ⇄ JVM
+
+`scripts/ios-jvm-interop.sh` runs a real JVM node (`JvmInteropPeerTest`) and a real iOS node in the simulator
+(`IosInteropPeerTest`) side by side on this Mac, over loopback: iOS pairs with the JVM node, sends a file and a
+text twice (two connections), and the JVM node sends a file and a text back; it prints `INTEROP OK` on success.
+Both tests are skipped unless `MERSAL_INTEROP_DIR` is set (the script sets it), so the normal test runs are
+unaffected. Set `MERSAL_INTEROP_SIMULATOR` to pick the simulator (default "iPhone 17e"). It does not cover
+Bonjour between JmDNS and Network.framework: use the manual check below for that.
+
 ### Manual interop check: iOS simulator ⇄ desktop
 
 Run both apps on the same Mac. The simulator shares the Mac's network, so Bonjour works between them.
@@ -55,12 +64,20 @@ Run both apps on the same Mac. The simulator shares the Mac's network, so Bonjou
      it); desktop saves to `~/Downloads/Mersal`.
    - [ ] Send a text and a link. Text can be copied; the link opens in the browser.
    - [ ] A file with a name that already exists on the receiver is saved as "name (1).ext", never overwritten.
+   - [ ] Send twice in a row from iOS to the same desktop (two separate connections; a TLS session resumption
+     must not happen): both transfers arrive, the second without "Peer presented no certificate".
 6. Suspension (on a real iPhone; the simulator does not reclaim sockets):
    - [ ] With the app in the foreground, lock the phone for several minutes (5+), then unlock it with the app still
      in front. Within a few seconds the phone is again listed on the desktop, and a file and a text sent from the
      desktop arrive. (iOS may reclaim a suspended app's listening socket; the app then listens again, possibly on
      a new port, and re-advertises it.)
-7. Re-pair warning:
+7. Local Network permission (on a real iPhone; the simulator never asks):
+   - [ ] Deny "Local Network" for Mersal (Settings › Privacy & Security › Local Network, or at the first prompt) and
+     relaunch. Expected today (known gap, phase 4): no error is shown; the iPhone lists no devices and is not
+     listed on the desktop, because Network.framework parks the browser and the listener in `waiting`
+     (PolicyDenied) without failing. A listener that is `waiting` is not healed. Re-allow and relaunch the app
+     to recover.
+8. Re-pair warning:
    - [ ] Quit the desktop app and give it a new certificate for the same device id: note the id (the CN of
      `~/.mersal/identity.p12`, `keytool -list -v -keystore ~/.mersal/identity.p12 -storepass mersal-identity-v1`),
      move the file away, and run

@@ -54,6 +54,10 @@ kotlin {
         System.getenv("MERSAL_ALLOW_KEYCHAIN_SKIP")?.let {
             environment("SIMCTL_CHILD_MERSAL_ALLOW_KEYCHAIN_SKIP", it, tracked = true)
         }
+        // Enables the iOS half of the iOS ⇄ JVM interop check (scripts/ios-jvm-interop.sh).
+        System.getenv("MERSAL_INTEROP_DIR")?.let {
+            environment("SIMCTL_CHILD_MERSAL_INTEROP_DIR", it, tracked = true)
+        }
         val simulator = device
         doFirst {
             val process = ProcessBuilder("xcrun", "simctl", "bootstatus", simulator.get(), "-b")
@@ -125,6 +129,15 @@ kotlin {
         getByName("androidDeviceTest").dependencies {
             implementation(libs.androidx.testRunner)
         }
+    }
+}
+
+// Enables the JVM half of the iOS ⇄ JVM interop check (scripts/ios-jvm-interop.sh); such a run is never up to date.
+tasks.named<Test>("jvmTest") {
+    System.getenv("MERSAL_INTEROP_DIR")?.let { dir ->
+        environment("MERSAL_INTEROP_DIR", dir)
+        System.getenv("MERSAL_INTEROP_HOLD_SECONDS")?.let { environment("MERSAL_INTEROP_HOLD_SECONDS", it) }
+        outputs.upToDateWhen { false }
     }
 }
 
