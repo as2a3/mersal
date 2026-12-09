@@ -206,6 +206,39 @@ class IosTlsTransportTest {
     }
 
     /**
+     * A receiver that aborts mid-stream (sends ERROR and returns, like TransferSession's
+     * guarded/protocolAbort) must stop a sender that keeps streaming without reading: the sender's
+     * writes fail promptly, as on the JVM, instead of being swallowed by a lingering close.
+     */
+    @Test
+    fun abortingReceiverStopsStreamingSender() = tlsTest("abortingReceiverStopsStreamingSender") { (a, b) ->
+        val handlerReturned = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
+        IosTlsTransport(a).listen { conn ->
+            conn.receive()
+            conn.send(Frame(FrameType.ERROR, "integrity".encodeToByteArray()))
+            handlerReturned.complete(TimeSource.Monotonic.markNow())
+        }.use { listener ->
+            IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
+                val chunk = Frame(FrameType.CHUNK, ByteArray(MAX_PAYLOAD) { 1 })
+                val failedAt = streamUntilSendFails(client, chunk)
+                val elapsed = failedAt - handlerReturned.await()
+                assertTrue(elapsed < 1.seconds, "sender kept writing for $elapsed after the receiver aborted")
+            }
+        }
+    }
+
+    /** Sends [frame] in a loop, without reading, until a send fails; returns when it failed. */
+    private suspend fun streamUntilSendFails(conn: SecureConnection, frame: Frame): TimeSource.Monotonic.ValueTimeMark {
+        while (true) {
+            try {
+                conn.send(frame)
+            } catch (e: IOException) {
+                return TimeSource.Monotonic.markNow()
+            }
+        }
+    }
+
+    /**
      * The TransferSession tail: the sender writes its last CHUNKs and DONE, returns and closes,
      * while the receiver is slow. Nothing it sent may be lost to the close.
      */
@@ -220,19 +253,40 @@ class IosTlsTransportTest {
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
                 delay(750) // slow receiver: the server has returned and closed by now
                 for (expected in chunks + done) assertEquals(expected, client.receive())
-                assertNull(client.receive())
+                // Like TransferSession's receiver: close after DONE (the server is waiting on it).
             }
         }
     }
 
-    /** Closing when the handler returns flushes what it sent last: the peer gets it, then EOF. */
+    /** Closing when the handler returns still delivers what it sent last; the reader then closes. */
     @Test
     fun lastFrameBeforeCloseIsDelivered() = tlsTest("lastFrameBeforeCloseIsDelivered") { (a, b) ->
         val reject = Frame(FrameType.REJECT, ByteArray(MAX_PAYLOAD) { 7 })
         IosTlsTransport(a).listen { conn -> conn.send(reject) }.use { listener ->
             IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
                 assertEquals(reject, client.receive())
-                assertNull(client.receive())
+            }
+        }
+    }
+
+    /**
+     * The one deliberate check of the drain backstop: after sending, a close waits for the peer's
+     * EOF, and a peer that reads the last frame but never closes is ended by the backstop.
+     */
+    @Test
+    fun drainBackstopEndsPeerThatNeverCloses() = tlsTest("drainBackstopEndsPeerThatNeverCloses") { (a, b) ->
+        val reject = Frame(FrameType.REJECT, ByteArray(16) { 7 })
+        val handlerReturned = CompletableDeferred<TimeSource.Monotonic.ValueTimeMark>()
+        val server = IosTlsTransport(a, ConnectionLimits(), tls_protocol_version_TLSv13, drainBackstop = 1.seconds)
+        server.listen { conn ->
+            conn.send(reject)
+            handlerReturned.complete(TimeSource.Monotonic.markNow())
+        }.use { listener ->
+            IosTlsTransport(b).connect("127.0.0.1", listener.port).use { client ->
+                assertEquals(reject, client.receive())
+                assertNull(client.receive()) // waits for EOF instead of closing
+                val elapsed = TimeSource.Monotonic.markNow() - handlerReturned.await()
+                assertTrue(elapsed > 500.milliseconds && elapsed < 5.seconds, "EOF came $elapsed after the handler returned")
             }
         }
     }
@@ -240,11 +294,18 @@ class IosTlsTransportTest {
     @Test
     fun truncatedFrameThrowsProtocolException() = tlsTest("truncatedFrameThrowsProtocolException") { (a, b) ->
         val outcome = CompletableDeferred<Result<Frame?>>()
-        IosTlsTransport(a).listen { conn -> outcome.complete(runCatching { conn.receive() }) }.use { listener ->
+        IosTlsTransport(a).listen { conn ->
+            conn.send(hello("a"))
+            outcome.complete(runCatching { conn.receive() })
+        }.use { listener ->
             val client = IosTlsTransport(b).connect("127.0.0.1", listener.port) as NwFrameChannel
+            // Reading the greeting confirms the handshake reached the server.
+            assertEquals(FrameType.HELLO, client.receive()?.type)
             // CHUNK header announcing 10 bytes, followed by only 3, then EOF.
             client.sendRaw(byteArrayOf(0x20, 0, 0, 0, 10, 1, 2, 3))
-            client.close()
+            // End the stream the way a broken sender does: a cancelled receive closes at once (a
+            // plain close would wait for the server's EOF, which it cannot send mid-frame).
+            assertNull(withTimeoutOrNull(100) { client.receive() })
             assertIs<ProtocolException>(outcome.await().exceptionOrNull())
         }
     }

@@ -101,6 +101,8 @@ class IosTlsTransport internal constructor(
     private val limits: ConnectionLimits,
     /** Highest TLS version offered; below TLS 1.3 only in tests (min is lowered to match). */
     private val maxTlsVersion: UShort,
+    /** How long a close waits for the peer's EOF after sending (see NwFrameChannel); tests shorten it. */
+    private val drainBackstop: Duration = DEFAULT_DRAIN_BACKSTOP,
 ) : SecureTransport {
     constructor(identity: IosIdentity, limits: ConnectionLimits = ConnectionLimits()) :
         this(identity, limits, tls_protocol_version_TLSv13)
@@ -123,14 +125,14 @@ class IosTlsTransport internal constructor(
     override suspend fun listen(port: Int, onConnection: suspend (SecureConnection) -> Unit): IosListener {
         val listener = nw_listener_create_with_port(port.toString(), tlsParameters(server = true))
             ?: throw IOException("nw_listener_create_with_port($port) failed")
-        return IosListener(listener, limits, onConnection).also { it.start() }
+        return IosListener(listener, limits, onConnection, drainBackstop).also { it.start() }
     }
 
     override suspend fun connect(host: String, port: Int): SecureConnection {
         val connection = nw_connection_create(nw_endpoint_create_host(host, port.toString()), tlsParameters(server = false))
             ?: throw IOException("nw_connection_create($host:$port) failed")
         return try {
-            establish(connection, limits, CONNECT_TIMEOUT, isServer = false)
+            establish(connection, limits, CONNECT_TIMEOUT, isServer = false, drainBackstop)
         } catch (e: IOException) {
             throw IOException("connect($host:$port): ${e.message}", e)
         }
@@ -192,6 +194,7 @@ private suspend fun establish(
     limits: ConnectionLimits,
     timeout: Duration,
     isServer: Boolean,
+    drainBackstop: Duration,
 ): NwFrameChannel {
     val ready = CompletableDeferred<Unit>()
     nw_connection_set_queue(connection, dispatch_queue_create("com.aslan.mersal.tls.connection", null))
@@ -232,6 +235,7 @@ private suspend fun establish(
             limits = limits,
             // A server is ready only after it received the client's whole flight; see NwFrameChannel.close.
             handshakeConfirmed = isServer,
+            drainBackstop = drainBackstop,
         )
     } catch (e: Throwable) {
         nw_connection_cancel(connection)
@@ -277,6 +281,7 @@ class IosListener internal constructor(
     private val listener: nw_listener_t,
     private val limits: ConnectionLimits,
     private val onConnection: suspend (SecureConnection) -> Unit,
+    private val drainBackstop: Duration,
 ) : Listener {
     private var boundPort = 0
     override val port: Int get() = boundPort
@@ -329,7 +334,7 @@ class IosListener internal constructor(
 
     private suspend fun serve(connection: nw_connection_t) {
         val channel = try {
-            establish(connection, limits, HANDSHAKE_TIMEOUT, isServer = true)
+            establish(connection, limits, HANDSHAKE_TIMEOUT, isServer = true, drainBackstop)
         } catch (e: IOException) {
             return // Not a valid TLS peer; drop it and keep accepting.
         }

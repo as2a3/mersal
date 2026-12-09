@@ -43,6 +43,7 @@ import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** A send or receive made no progress within its limit; the connection has been closed. */
@@ -75,6 +76,8 @@ internal class NwFrameChannel(
      * first application data received (the server sends only once it is ready).
      */
     handshakeConfirmed: Boolean = false,
+    /** Longest wait for the peer's EOF after closing with unanswered data; see [close]. */
+    private val drainBackstop: Duration = DEFAULT_DRAIN_BACKSTOP,
 ) : SecureConnection {
     private val readyAt = TimeSource.Monotonic.markNow()
     private val confirmed = AtomicBoolean(handshakeConfirmed)
@@ -234,8 +237,9 @@ internal class NwFrameChannel(
      * cancel may discard what TLS still holds. A send completion only means the stack took the
      * data. So, after a final send (which queues behind everything we sent):
      * - If we sent anything since the last data we received, the peer may still be reading it:
-     *   drain until the peer's EOF, then cancel ([DRAIN_BACKSTOP_MS] at most). In the protocol the
-     *   reader closes after the last frame (e.g. DONE), so that EOF comes promptly.
+     *   wait for the peer's EOF, then cancel ([drainBackstop] at most). In the protocol the reader
+     *   closes after the last frame (e.g. DONE), so that EOF comes promptly. If the peer sends
+     *   anything instead, it is not reading: cancel at once (see drainThenCancel).
      * - Else, if we are a client whose handshake is not yet confirmed: a TLS 1.3 client reports
      *   ready before its own flight (Certificate, CertificateVerify, Finished) is on the wire, and
      *   a cancel then discards it (server: errSSLClosedNoNotify). Cancel [HANDSHAKE_SETTLE_MS]
@@ -256,7 +260,7 @@ internal class NwFrameChannel(
             !abort && sentSinceRead.load() -> {
                 mersal_nw_connection_send_final(connection) { _ -> } // see nwshim.def
                 drainThenCancel(connection, cancelNow)
-                cancelAfter(connection, DRAIN_BACKSTOP_MS)
+                cancelAfter(connection, drainBackstop.inWholeMilliseconds)
             }
             !abort && !confirmed.load() -> {
                 val settle = {
@@ -286,9 +290,11 @@ internal class NwFrameChannel(
         const val HEADER_SIZE = 5
         const val GRACEFUL_CLOSE_MS = 2_000L
         const val HANDSHAKE_SETTLE_MS = 250L
-        const val DRAIN_BACKSTOP_MS = 10_000L
     }
 }
+
+/** Default for [NwFrameChannel]'s drain backstop. */
+internal val DEFAULT_DRAIN_BACKSTOP: Duration = 10.seconds
 
 /** Copies the bytes of a dispatch_data_t (possibly non-contiguous) into a ByteArray. */
 @OptIn(ExperimentalForeignApi::class)
@@ -313,11 +319,20 @@ internal fun dispatch_data_t.toByteArray(): ByteArray {
 internal fun streamContext(): nw_content_context_t =
     nw_content_context_create("mersal.send") ?: throw IOException("nw_content_context_create failed")
 
-/** Discards incoming data until the peer's EOF or an error, then runs [cancel]. */
+/**
+ * Waits after our close for what the peer does next. EOF or an error runs [onEof]. Any content
+ * means the peer is still sending, so it is not reading our tail: cancel at once, which fails its
+ * writes promptly as on the JVM, rather than swallowing them (e.g. a receiver aborting
+ * mid-stream). In normal protocol paths the drainer only ever gets EOF.
+ */
 @OptIn(ExperimentalForeignApi::class)
-private fun drainThenCancel(connection: nw_connection_t, cancel: () -> Unit) {
-    mersal_nw_connection_receive(connection, 1u, 65536u) { _, isComplete, error ->
-        if (isComplete || error != null) cancel() else drainThenCancel(connection, cancel)
+private fun drainThenCancel(connection: nw_connection_t, onEof: () -> Unit) {
+    mersal_nw_connection_receive(connection, 1u, 65536u) { content, isComplete, error ->
+        when {
+            content != null && dispatch_data_get_size(content) > 0u -> nw_connection_cancel(connection)
+            isComplete || error != null -> onEof()
+            else -> drainThenCancel(connection, onEof)
+        }
     }
 }
 
