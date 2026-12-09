@@ -7,6 +7,7 @@ import com.aslan.mersal.protocol.FrameChannel
 import com.aslan.mersal.protocol.FrameType
 import com.aslan.mersal.protocol.Hello
 import com.aslan.mersal.protocol.Intent
+import com.aslan.mersal.protocol.ProtocolException
 import com.aslan.mersal.protocol.decode
 import com.aslan.mersal.protocol.inMemoryChannelPair
 import com.aslan.mersal.protocol.jsonFrame
@@ -232,6 +233,34 @@ class PairingSessionTest {
         client.cancelAndJoin()
         assertTrue(client.isCancelled)
         assertFailsWith<CancellationException> { client.await() }
+    }
+
+    @Test
+    fun malformedFrameIsProtocolFailure() = runTest(timeout = 10.seconds) {
+        // A transport whose decoder rejects the incoming bytes (unknown type, oversized, ...).
+        val sent = mutableListOf<Frame>()
+        val malformed = object : FrameChannel {
+            override suspend fun send(frame: Frame) {
+                sent += frame
+            }
+            override suspend fun receive(): Frame? = throw ProtocolException("Unknown frame type 0x55")
+            override fun close() {}
+        }
+        val result = PairingSession.runClient(malformed, clientInfo, fpC, fpS, nonce(3)) { true }
+        assertEquals(PairingResult.Failed("protocol"), result)
+        assertEquals(listOf(FrameType.HELLO, FrameType.ERROR), sent.map { it.type })
+        assertEquals("protocol", sent.last().decode<ErrorMsg>().code)
+    }
+
+    @Test
+    fun confirmThrowingCancellationIsLocalReject() = runTest(timeout = 10.seconds) {
+        val (c, s) = inMemoryChannelPair()
+        val server = startServer(s) { _, _ -> true }
+        val client = PairingSession.runClient(c, clientInfo, fpC, fpS, nonce(3)) {
+            throw CancellationException("dialog dismissed")
+        }
+        assertEquals(PairingResult.Failed("rejected"), client)
+        assertEquals(PairingResult.Failed("peer_rejected"), server.await())
     }
 
     @Test

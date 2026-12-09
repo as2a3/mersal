@@ -72,10 +72,15 @@ class TrustStoreTest {
 
     @Test
     fun concurrentAddsDoNotLoseUpdates() = runTest {
-        val store = TrustStore(MemoryTextStorage())
-        withContext(Dispatchers.Default) {
-            repeat(200) { i -> launch { store.add(peer("d$i")) } }
+        repeat(20) {
+            val storage = MemoryTextStorage()
+            val store = TrustStore(storage)
+            withContext(Dispatchers.Default) {
+                repeat(200) { i -> launch { store.add(peer("d$i")) } }
+            }
+            assertEquals(200, store.peers.value.size)
+            val reloaded = TrustStore(storage).peers.value
+            assertEquals(store.peers.value.toSet(), reloaded.toSet(), "persisted list lost updates")
         }
-        assertEquals(200, store.peers.value.size)
     }
 }

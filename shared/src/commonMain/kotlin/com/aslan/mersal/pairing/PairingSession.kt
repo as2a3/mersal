@@ -41,6 +41,13 @@ fun randomNonce(): ByteArray = secureRandomBytes(NONCE_SIZE)
  * The session never closes the channel; the caller owns it.
  */
 object PairingSession {
+    /**
+     * Connecting side: sends HELLO(pair), reads the server HELLO, then shows the code via [confirm].
+ *
+ * [confirm] must be cancellable (e.g. built on suspendCancellableCoroutine): it is cancelled when
+ * the peer rejects or disconnects before the local user answers. If it throws a
+ * CancellationException while the session itself is still active, that counts as a local reject.
+ */
     suspend fun runClient(
         ch: FrameChannel,
         local: LocalInfo,
@@ -60,7 +67,14 @@ object PairingSession {
         }
     }
 
-    /** [firstHello] is the client's HELLO, already read by the caller to dispatch on intent. */
+    /**
+     * Accepting side. [firstHello] is the client's HELLO, already read by the caller to dispatch
+     * on intent. [confirm] receives the peer's name and the code.
+ *
+ * [confirm] must be cancellable (e.g. built on suspendCancellableCoroutine): it is cancelled when
+ * the peer rejects or disconnects before the local user answers. If it throws a
+ * CancellationException while the session itself is still active, that counts as a local reject.
+ */
     suspend fun runServer(
         ch: FrameChannel,
         firstHello: Hello,
@@ -95,7 +109,16 @@ object PairingSession {
                 e
             }
         }
-        val localAnswer = async { askUser() }
+        val localAnswer = async {
+            try {
+                askUser()
+            } catch (e: CancellationException) {
+                // Rethrows if we were cancelled (e.g. the peer answered first or the caller was
+                // cancelled); a callback that cancels itself counts as the local user rejecting.
+                currentCoroutineContext().ensureActive()
+                false
+            }
+        }
 
         val peerFirst = select {
             peerAnswer.onAwait { true }
@@ -184,7 +207,8 @@ private inline fun <reified T> Frame.decodeOrAbort(): T =
     }
 
 /**
- * Runs channel I/O, mapping transport failures to "disconnected". A CancellationException is
+ * Runs channel I/O, mapping a malformed frame (ProtocolException) to "protocol" and other
+ * transport failures to "disconnected". A CancellationException is
  * only treated as a transport failure while this coroutine is still active (an in-memory
  * channel cancelled by the peer's close() throws one); real cancellation is rethrown.
  */
@@ -196,6 +220,8 @@ private suspend inline fun <T> io(block: () -> T): T =
         throw PairingAbort("disconnected")
     } catch (e: PairingAbort) {
         throw e
+    } catch (e: ProtocolException) {
+        throw PairingAbort("protocol", notifyPeer = true)
     } catch (e: Exception) {
         throw PairingAbort("disconnected")
     }

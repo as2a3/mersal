@@ -5,8 +5,9 @@ import com.aslan.mersal.protocol.ProtocolJson
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.SerializationException
+import kotlin.concurrent.Volatile
 import kotlinx.serialization.Serializable
 
 /** A single persisted text blob (e.g. a file or a preferences key). */
@@ -16,7 +17,9 @@ interface TextStorage {
     fun write(text: String)
 }
 
+/** In-memory storage for tests. Reads and writes are visible across threads (@Volatile). */
 class MemoryTextStorage : TextStorage {
+    @Volatile
     private var text: String? = null
 
     override fun read(): String? = text
@@ -40,15 +43,27 @@ class TrustStore(private val storage: TextStorage) {
 
     /** Adds [peer], replacing any entry with the same deviceId, and persists. */
     fun add(peer: TrustedPeer) {
-        persist(state.updateAndGet { list -> list.filterNot { it.deviceId == peer.deviceId } + peer })
+        state.update { list -> list.filterNot { it.deviceId == peer.deviceId } + peer }
+        persistLatest()
     }
 
     fun remove(deviceId: String) {
-        persist(state.updateAndGet { list -> list.filterNot { it.deviceId == deviceId } })
+        state.update { list -> list.filterNot { it.deviceId == deviceId } }
+        persistLatest()
     }
 
-    private fun persist(list: List<TrustedPeer>) {
-        storage.write(ProtocolJson.encodeToString(list))
+    /**
+     * Writes the current list, repeating until no concurrent update happened in between. Each
+     * caller's last write is of a snapshot that was still current after the write, so the final
+     * write to storage is always the final in-memory state, even under concurrent add/remove.
+     * (Common code has no plain lock without atomicfu.) Every update yields a new list instance,
+     * so an identity check detects any intervening update.
+     */
+    private fun persistLatest() {
+        do {
+            val snapshot = state.value
+            storage.write(ProtocolJson.encodeToString(snapshot))
+        } while (state.value !== snapshot)
     }
 
     private fun load(): List<TrustedPeer> {
