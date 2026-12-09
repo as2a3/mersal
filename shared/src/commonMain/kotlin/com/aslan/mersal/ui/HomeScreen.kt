@@ -87,7 +87,10 @@ private fun ReceivedRow(item: ReceivedItem, vm: MersalViewModel) {
                     "${displayFileName(item.name, 60)} (${formatSize(item.size)})\n${displayFileName(item.path, 120)}",
                     Modifier.weight(1f),
                 )
-                TextButton(onClick = { vm.revealFile(item.path) }) { Text(vm.revealFileLabel) }
+                Row {
+                    vm.fileActions(item.path).forEach { a -> TextButton(onClick = a.run) { Text(a.label) } }
+                    TextButton(onClick = { vm.revealFile(item.path) }) { Text(vm.revealFileLabel) }
+                }
             }
             is ReceivedItem.Text -> Text("Copied: " + displaySafe(item.text, 80))
             is ReceivedItem.Link -> {

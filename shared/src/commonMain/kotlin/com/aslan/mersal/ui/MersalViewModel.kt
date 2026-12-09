@@ -2,6 +2,7 @@ package com.aslan.mersal.ui
 
 import com.aslan.mersal.node.NodeController
 import com.aslan.mersal.node.NodeEvent
+import com.aslan.mersal.platform.FileAction
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.transfer.OutgoingItem
@@ -103,7 +104,7 @@ class MersalViewModel(
         _info.value = null
     }
 
-    private fun reportInfo(message: String) {
+    fun reportInfo(message: String) {
         _info.value = displaySafe(message, 200)
     }
 
@@ -143,6 +144,8 @@ class MersalViewModel(
 
     /** Label for [revealFile]'s button. */
     val revealFileLabel: String get() = actions.revealFileLabel
+
+    fun fileActions(path: String): List<FileAction> = actions.fileActions(path)
 
     fun revealFile(path: String) {
         try {

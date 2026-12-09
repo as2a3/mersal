@@ -6,6 +6,7 @@ import com.aslan.mersal.node.NodeController
 import com.aslan.mersal.node.NodeEvent
 import com.aslan.mersal.node.PairingPrompt
 import com.aslan.mersal.node.SendProgress
+import com.aslan.mersal.platform.FileAction
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.transfer.OutgoingItem
 import com.aslan.mersal.transfer.ReceivePolicy
@@ -49,10 +50,32 @@ private class RecordingActions : PlatformActions {
     override fun openLink(url: String) { if (failOpen) error("nope"); links += url }
     override val revealFileLabel = "Show"
     override fun revealFile(path: String) = Unit
+    val actionRuns = mutableListOf<String>()
+    var offerActions = false
+    override fun fileActions(path: String) =
+        if (offerActions) listOf(FileAction("Extra") { actionRuns += path }) else super.fileActions(path)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MersalViewModelTest {
+    @Test
+    fun fileActionsAreEmptyByDefaultAndExposedWhenOffered() = runTest {
+        val (_, a, vm) = setup()
+        assertTrue(vm.fileActions("/x/a.jpg").isEmpty())
+        a.offerActions = true
+        val actions = vm.fileActions("/x/a.jpg")
+        assertEquals(listOf("Extra"), actions.map { it.label })
+        actions.single().run()
+        assertEquals(listOf("/x/a.jpg"), a.actionRuns)
+    }
+
+    @Test
+    fun reportInfoIsPublic() = runTest {
+        val (_, _, vm) = setup()
+        vm.reportInfo("Saved to Photos")
+        assertEquals("Saved to Photos", vm.info.value)
+    }
+
     private fun TestScope.setup(): Triple<FakeController, RecordingActions, MersalViewModel> {
         val c = FakeController()
         val a = RecordingActions()

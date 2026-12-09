@@ -71,7 +71,7 @@ private class IosApp {
     private val node = MersalNode(platform, "ios", UIDevice.currentDevice.name, discovery, scope)
 
     /** Created before the node starts so no event is missed. */
-    val viewModel: MersalViewModel = MersalViewModel(node, IosPlatformActions(), scope)
+    val viewModel: MersalViewModel = MersalViewModel(node, IosPlatformActions(onError = { viewModel.reportError(it) }, onInfo = { viewModel.reportInfo(it) }), scope)
     val picker = IosFilePicker { viewModel.reportError(it) }
 
     private val _startError = MutableStateFlow(storage.error)

@@ -6,6 +6,8 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Mersal finds and connects to your other devices on this Wi-Fi network.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Mersal saves photos and videos you choose to your library.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_mersal._tcp</string>
