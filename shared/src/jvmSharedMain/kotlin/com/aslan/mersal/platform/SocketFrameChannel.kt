@@ -24,6 +24,7 @@ import javax.net.ssl.SSLSocket
 internal class SocketFrameChannel(
     private val socket: SSLSocket,
     override val peerFingerprint: Fingerprint,
+    override val peerDeviceId: String?,
     private val dispatcher: CoroutineDispatcher,
 ) : SecureConnection {
     private val source = socket.inputStream.asSource().buffered()

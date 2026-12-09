@@ -11,9 +11,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x500.style.BCStyle
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.security.cert.Certificate
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -79,8 +82,17 @@ private fun handshake(socket: SSLSocket, dispatcher: CoroutineDispatcher): Socke
     socket.startHandshake()
     socket.soTimeout = 0
     val peerCert = socket.session.peerCertificates.first()
-    return SocketFrameChannel(socket, Fingerprint.ofDer(peerCert.encoded), dispatcher)
+    return SocketFrameChannel(socket, Fingerprint.ofDer(peerCert.encoded), subjectCn(peerCert), dispatcher)
 }
+
+/** The first CN of an X.509 certificate's subject, or null if absent or unparseable. */
+private fun subjectCn(cert: Certificate): String? =
+    try {
+        val subject = (cert as? X509Certificate)?.subjectX500Principal?.encoded
+        subject?.let { X500Name.getInstance(it).getRDNs(BCStyle.CN).firstOrNull()?.first?.value?.toString() }
+    } catch (e: IllegalArgumentException) {
+        null
+    }
 
 private class TlsListener(
     private val server: SSLServerSocket,

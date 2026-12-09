@@ -1,0 +1,324 @@
+package com.aslan.mersal.node
+
+import com.aslan.mersal.discovery.Advert
+import com.aslan.mersal.discovery.Discovery
+import com.aslan.mersal.discovery.PeerEndpoint
+import com.aslan.mersal.pairing.LocalInfo
+import com.aslan.mersal.platform.DeviceIdentity
+import com.aslan.mersal.platform.TlsTransport
+import com.aslan.mersal.platform.outgoingFile
+import com.aslan.mersal.platform.secureRandomBytes
+import com.aslan.mersal.protocol.ErrorMsg
+import com.aslan.mersal.protocol.Frame
+import com.aslan.mersal.protocol.FrameType
+import com.aslan.mersal.protocol.decode
+import com.aslan.mersal.transfer.OutgoingItem
+import com.aslan.mersal.transfer.ReceivePolicy
+import com.aslan.mersal.transfer.ReceivedItem
+import com.aslan.mersal.transfer.TransferResult
+import com.aslan.mersal.transfer.TransferSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.io.File
+import java.math.BigInteger
+import java.nio.file.Files
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.spec.ECGenParameterSpec
+import java.util.Date
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private const val TIMEOUT_MS = 30_000L
+
+class MersalNodeTest {
+    private val root: File = Files.createTempDirectory("mersal-node").toFile()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val started = mutableListOf<MersalNode>()
+    private val nodes = mutableListOf<TestNode>()
+
+    @AfterTest
+    fun cleanup() {
+        runBlocking { started.forEach { runCatching { it.stop() } } }
+        scope.cancel()
+        root.deleteRecursively()
+    }
+
+    private class StubDiscovery : Discovery {
+        override val peers = MutableStateFlow<List<PeerEndpoint>>(emptyList())
+        var advert: Advert? = null
+
+        override suspend fun start(self: Advert) {
+            advert = self
+        }
+
+        override suspend fun stop() {
+            advert = null
+        }
+    }
+
+    private inner class TestNode(val name: String, dataDir: File = File(root, "$name-data")) {
+        val saveDir = File(root, "$name-save")
+        val discovery = StubDiscovery()
+        val node = MersalNode(dataDir, saveDir, "test", name, discovery, scope)
+        val events = MutableStateFlow<List<NodeEvent>>(emptyList())
+
+        init {
+            nodes += this
+        }
+
+        suspend fun start(): TestNode {
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                node.events.collect { e -> events.update { it + e } }
+            }
+            node.start()
+            started += node
+            return this
+        }
+
+        fun endpoint(port: Int = node.port) = PeerEndpoint(Advert(node.deviceId, name, "test", port), "127.0.0.1")
+
+        fun autoAnswerPairing(answer: Boolean) = scope.launch {
+            node.pairingPrompt.filterNotNull().collect { it.respond(answer) }
+        }
+
+        suspend inline fun <reified E : NodeEvent> awaitEvent(crossinline pred: (E) -> Boolean = { true }): E =
+            events.awaitValue { list -> list.filterIsInstance<E>().firstOrNull(pred) }
+
+        fun meet(other: TestNode) {
+            node.addManualPeer(other.endpoint())
+            other.node.addManualPeer(endpoint())
+        }
+    }
+
+    private suspend fun <T, R : Any> Flow<T>.awaitValue(pick: (T) -> R?): R =
+        withTimeoutOrNull(TIMEOUT_MS) { map(pick).filterNotNull().first() }
+            ?: throw AssertionError("Timed out; events: " + nodes.joinToString { "${it.name}=${it.events.value}" })
+
+    private suspend fun <T> StateFlow<T>.awaitTrue(pred: (T) -> Boolean): T =
+        withTimeout(TIMEOUT_MS) { first(pred) }
+
+    private suspend fun pair(a: TestNode, b: TestNode) {
+        a.meet(b)
+        val answers = listOf(a.autoAnswerPairing(true), b.autoAnswerPairing(true))
+        a.node.pair(b.node.deviceId)
+        a.awaitEvent<NodeEvent.Paired> { it.name == b.name }
+        b.awaitEvent<NodeEvent.Paired> { it.name == a.name }
+        answers.forEach { it.cancel() }
+    }
+
+    private fun blocking(block: suspend CoroutineScope.() -> Unit) = runBlocking { withTimeout(4 * TIMEOUT_MS) { block() } }
+
+    @Test
+    fun pairThenSendFileAndText() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        val codes = MutableStateFlow<List<String>>(emptyList())
+        a.meet(b)
+        listOf(a, b).forEach { n ->
+            scope.launch {
+                n.node.pairingPrompt.filterNotNull().collect { p ->
+                    codes.update { it + p.code }
+                    p.respond(true)
+                }
+            }
+        }
+        a.node.pair(b.node.deviceId)
+        a.awaitEvent<NodeEvent.Paired> { it.name == "B" }
+        b.awaitEvent<NodeEvent.Paired> { it.name == "A" }
+        assertEquals(2, codes.value.size)
+        assertEquals(codes.value[0], codes.value[1])
+        a.node.nearby.awaitTrue { list -> list.any { it.deviceId == b.node.deviceId && it.paired } }
+        b.node.nearby.awaitTrue { list -> list.any { it.deviceId == a.node.deviceId && it.paired } }
+
+        val bytes = secureRandomBytes(100 * 1024)
+        val file = File(root, "photo.bin").apply { writeBytes(bytes) }
+        a.node.send(b.node.deviceId, listOf(outgoingFile(file), OutgoingItem.Text("hello")))
+
+        assertEquals(NodeEvent.Sent("B", 2), a.awaitEvent<NodeEvent.Sent>())
+        val received = b.events.awaitValue { list -> list.filterIsInstance<NodeEvent.Received>().takeIf { it.size == 2 } }
+        assertTrue(received.all { it.from == "A" })
+        val saved = assertIs<ReceivedItem.File>(received[0].item)
+        assertEquals("photo.bin", saved.name)
+        assertEquals(File(b.saveDir, "photo.bin").absolutePath, saved.path)
+        assertContentEquals(bytes, File(saved.path).readBytes())
+        assertEquals(ReceivedItem.Text("hello"), received[1].item)
+        assertEquals(listOf("photo.bin"), b.saveDir.list()!!.toList(), "no temp files left behind")
+        assertNull(b.node.incomingPrompt.value)
+
+        // Settings and trust survive a restart of B.
+        b.node.setName("Bee")
+        b.node.setPolicy(ReceivePolicy.ONLY_MY_DEVICES)
+        b.node.stop()
+        val b2 = TestNode("B", File(root, "B-data")).start()
+        assertEquals(b.node.deviceId, b2.node.deviceId)
+        assertEquals("Bee", b2.node.localName.value)
+        assertEquals(ReceivePolicy.ONLY_MY_DEVICES, b2.node.policy.value)
+        assertEquals("Bee", b2.discovery.advert?.name)
+        b2.node.addManualPeer(a.endpoint())
+        b2.node.nearby.awaitTrue { list -> list.any { it.deviceId == a.node.deviceId && it.paired } }
+    }
+
+    @Test
+    fun sendToUnpairedIsRefused() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        a.meet(b)
+        a.node.nearby.awaitTrue { list -> list.any { it.deviceId == b.node.deviceId && !it.paired } }
+        a.node.send(b.node.deviceId, listOf(OutgoingItem.Text("hi")))
+        assertEquals(NodeEvent.Error("not paired"), a.awaitEvent<NodeEvent.Error>())
+        delay(300)
+        assertEquals(emptyList(), b.events.value)
+        assertNull(b.node.incomingPrompt.value)
+    }
+
+    @Test
+    fun sendChecksPeerFingerprintBeforeSendingData() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        val c = TestNode("C").start()
+        pair(a, b)
+        // An endpoint claiming to be B, served by C (e.g. spoofed discovery): manual entries win.
+        a.node.addManualPeer(b.endpoint(port = c.node.port))
+        a.node.send(b.node.deviceId, listOf(OutgoingItem.Text("secret")))
+        assertEquals(NodeEvent.Error("fingerprint mismatch"), a.awaitEvent<NodeEvent.Error>())
+        delay(300)
+        assertEquals(emptyList(), c.events.value)
+        assertNull(c.node.incomingPrompt.value)
+    }
+
+    @Test
+    fun impersonatorWithSameIdIsNotTrusted() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        pair(a, b)
+        b.node.setPolicy(ReceivePolicy.ONLY_MY_DEVICES)
+        val claimsA = LocalInfo(a.node.deviceId, "A", "test")
+
+        // A different key whose certificate also says CN=<A's id>: passes the CN check, fails trust.
+        val forged = identityWithCn(a.node.deviceId)
+        TlsTransport(forged).connect("127.0.0.1", b.node.port).use { conn ->
+            val result = TransferSession.send(conn, claimsA, listOf(OutgoingItem.Text("x")), "t1")
+            assertEquals(TransferResult.Rejected("untrusted"), result)
+        }
+
+        // Its own certificate (CN = its own id) but a HELLO claiming A's id: refused outright.
+        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+        TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
+            val result = TransferSession.send(conn, claimsA, listOf(OutgoingItem.Text("x")), "t2")
+            assertEquals(TransferResult.Failed("protocol"), result)
+        }
+        delay(300)
+        assertTrue(b.events.value.none { it is NodeEvent.Received })
+        assertNull(b.node.incomingPrompt.value)
+    }
+
+    @Test
+    fun garbageFirstFrameGetsErrorAndClose() = blocking {
+        val b = TestNode("B").start()
+        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+        val garbage = listOf(
+            Frame(FrameType.DONE, ByteArray(0)),
+            Frame(FrameType.HELLO, "not json".encodeToByteArray()),
+        )
+        for (frame in garbage) {
+            TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
+                conn.send(frame)
+                val reply = conn.receive()
+                assertEquals(FrameType.ERROR, reply?.type, "reply to $frame")
+                assertEquals("protocol", reply!!.decode<ErrorMsg>().code)
+                assertNull(conn.receive(), "connection closed after $frame")
+            }
+        }
+    }
+
+    @Test
+    fun secondConcurrentIncomingPairIsAnsweredFalseWithoutPrompting() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B").start()
+        val c = TestNode("C").start()
+        a.meet(b)
+        c.meet(b)
+        a.autoAnswerPairing(true)
+        c.autoAnswerPairing(true)
+
+        a.node.pair(b.node.deviceId)
+        val first = b.node.pairingPrompt.awaitValue { it }
+        assertEquals("A", first.peerName)
+
+        c.node.pair(b.node.deviceId)
+        val error = c.awaitEvent<NodeEvent.Error>()
+        assertTrue("peer_rejected" in error.message, error.message)
+        assertEquals(first, b.node.pairingPrompt.value)
+
+        first.respond(false)
+        first.respond(true) // Idempotent: the first answer wins.
+        assertTrue("peer_rejected" in a.awaitEvent<NodeEvent.Error>().message)
+        b.node.pairingPrompt.awaitTrue { it == null }
+        assertTrue(b.events.value.none { it is NodeEvent.Paired })
+        assertTrue(b.node.nearby.value.none { it.paired })
+    }
+
+    @Test
+    fun untrustedSenderUnderAskShowsIncomingPrompt() = blocking {
+        val b = TestNode("B").start()
+        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+        val stranger = LocalInfo(other.deviceId, "Stranger", "test")
+        val result = scope.launch {
+            TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
+                val r = TransferSession.send(conn, stranger, listOf(OutgoingItem.Text("hey")), "t1")
+                assertEquals(TransferResult.Sent(1), r)
+            }
+        }
+        val prompt = b.node.incomingPrompt.awaitValue { it }
+        assertEquals("Stranger", prompt.peerName)
+        assertEquals("hey", prompt.items.single().text)
+        prompt.respond(true)
+        val received = b.awaitEvent<NodeEvent.Received>()
+        assertEquals(NodeEvent.Received("Stranger", ReceivedItem.Text("hey")), received)
+        b.node.incomingPrompt.awaitTrue { it == null }
+        result.join()
+    }
+
+    /** A fresh EC identity whose self-signed certificate has CN=[cn]. */
+    private fun identityWithCn(cn: String): DeviceIdentity {
+        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }
+            .generateKeyPair()
+        val name = X500Name("CN=$cn")
+        val now = System.currentTimeMillis()
+        val holder = JcaX509v3CertificateBuilder(
+            name, BigInteger.ONE, Date(now - 86_400_000), Date(now + 86_400_000), name, keyPair.public,
+        ).build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private))
+        val cert = JcaX509CertificateConverter().getCertificate(holder)
+        val password = "pw".toCharArray()
+        val ks = KeyStore.getInstance("PKCS12").apply {
+            load(null, null)
+            setKeyEntry(DeviceIdentity.ALIAS, keyPair.private, password, arrayOf(cert))
+        }
+        return DeviceIdentity(cn, ks, cert, password)
+    }
+}

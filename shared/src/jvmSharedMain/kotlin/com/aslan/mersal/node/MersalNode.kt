@@ -1,0 +1,319 @@
+package com.aslan.mersal.node
+
+import com.aslan.mersal.discovery.Advert
+import com.aslan.mersal.discovery.Discovery
+import com.aslan.mersal.discovery.PeerEndpoint
+import com.aslan.mersal.discovery.upsert
+import com.aslan.mersal.pairing.LocalInfo
+import com.aslan.mersal.pairing.PairingResult
+import com.aslan.mersal.pairing.PairingSession
+import com.aslan.mersal.platform.DeviceIdentity
+import com.aslan.mersal.platform.FileTextStorage
+import com.aslan.mersal.platform.Listener
+import com.aslan.mersal.platform.SecureConnection
+import com.aslan.mersal.platform.TlsTransport
+import com.aslan.mersal.protocol.ProtocolJson
+import com.aslan.mersal.transfer.OutgoingItem
+import com.aslan.mersal.transfer.ReceivePolicy
+import com.aslan.mersal.transfer.TransferResult
+import com.aslan.mersal.transfer.TransferSession
+import com.aslan.mersal.trust.TrustStore
+import com.aslan.mersal.trust.TrustedPeer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import java.io.File
+import java.util.UUID
+
+/** Fixed PKCS12 password (ruling R3). Keychain/Keystore-backed protection comes in a later phase. */
+private val IDENTITY_PASSWORD = "mersal-identity-v1".toCharArray()
+private const val MAX_NAME_LENGTH = 64
+
+@Serializable
+private data class Settings(val name: String, val policy: ReceivePolicy = ReceivePolicy.ASK)
+
+/** What [start] loads; immutable afterwards. */
+internal class NodeCore(val identity: DeviceIdentity, val transport: TlsTransport, val trust: TrustStore)
+
+/**
+ * The local Mersal node: identity, TLS transport, discovery, trust store, settings, and the
+ * pairing/transfer sessions, behind [NodeController]. Persists `identity.p12`, `trust.json` and
+ * `settings.json` under [dataDir]; received files go to [saveDir].
+ *
+ * All work runs in a child of [scope] on [Dispatchers.IO]. A node is started once; [stop] is final.
+ */
+class MersalNode(
+    private val dataDir: File,
+    private val saveDir: File,
+    private val platform: String,
+    private val defaultName: String,
+    private val discovery: Discovery,
+    scope: CoroutineScope,
+) : NodeController {
+    private val job = SupervisorJob(scope.coroutineContext[Job])
+    private val scope = CoroutineScope(scope.coroutineContext + job + Dispatchers.IO)
+
+    @Volatile
+    private var core: NodeCore? = null
+
+    @Volatile
+    private var listener: Listener? = null
+
+    private val settingsStorage = FileTextStorage(File(dataDir, "settings.json"))
+    private val settingsLock = Any()
+    private val discoveryLock = Mutex()
+    private val incoming = IncomingHandler(this)
+
+    private val _localName = MutableStateFlow(defaultName)
+    private val _policy = MutableStateFlow(ReceivePolicy.ASK)
+    private val manualPeers = MutableStateFlow<List<PeerEndpoint>>(emptyList())
+    private val trusted = MutableStateFlow<List<TrustedPeer>>(emptyList())
+    private val selfId = MutableStateFlow<String?>(null)
+    internal val pairingSlot = MutableStateFlow<PairingPrompt?>(null)
+    internal val incomingSlot = MutableStateFlow<IncomingPrompt?>(null)
+    private val _events = MutableSharedFlow<NodeEvent>(
+        extraBufferCapacity = 64,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    override val localName: StateFlow<String> = _localName.asStateFlow()
+    override val policy: StateFlow<ReceivePolicy> = _policy.asStateFlow()
+    override val pairingPrompt: StateFlow<PairingPrompt?> = pairingSlot.asStateFlow()
+    override val incomingPrompt: StateFlow<IncomingPrompt?> = incomingSlot.asStateFlow()
+    override val events: SharedFlow<NodeEvent> = _events.asSharedFlow()
+
+    /** Visible devices (discovered plus manual; a manual entry wins), excluding this one. */
+    override val nearby: StateFlow<List<NearbyDevice>> =
+        combine(discovery.peers, manualPeers, trusted, selfId) { found, manual, trustedPeers, self ->
+            val byId = LinkedHashMap<String, PeerEndpoint>()
+            (found + manual).forEach { byId[it.advert.deviceId] = it }
+            byId.values.filter { it.advert.deviceId != self }.map { peer ->
+                val id = peer.advert.deviceId
+                NearbyDevice(id, peer.advert.name, peer.advert.platform, trustedPeers.any { it.deviceId == id })
+            }
+        }.stateIn(this.scope, SharingStarted.Eagerly, emptyList())
+
+    /** This device's id. Only valid after [start]. */
+    val deviceId: String get() = started().identity.deviceId
+
+    /** The bound listening port. Only valid after [start]. */
+    val port: Int get() = listener?.port ?: error("MersalNode is not started")
+
+    /**
+     * Loads identity, trust and settings, starts listening on an ephemeral port and starts
+     * advertising. Throws if called twice.
+     */
+    suspend fun start() {
+        check(core == null) { "MersalNode already started" }
+        val started = withContext(Dispatchers.IO) {
+            val identity = DeviceIdentity.loadOrCreate(File(dataDir, "identity.p12"), IDENTITY_PASSWORD)
+            val trust = TrustStore(FileTextStorage(File(dataDir, "trust.json")))
+            loadSettings()
+            val c = NodeCore(identity, TlsTransport(identity), trust)
+            listener = c.transport.listen(0) { conn -> incoming.handle(c, conn) }
+            c
+        }
+        core = started
+        trusted.value = started.trust.peers.value
+        scope.launch { started.trust.peers.collect { trusted.value = it } }
+        selfId.value = started.identity.deviceId
+        discoveryLock.withLock { discovery.start(advert(started)) }
+    }
+
+    /** Stops advertising, closes the listener (ending incoming sessions) and cancels all work. */
+    suspend fun stop() {
+        try {
+            discoveryLock.withLock { discovery.stop() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Best effort; keep shutting down.
+        }
+        listener?.close()
+        job.cancelAndJoin()
+    }
+
+    /** Adds or replaces (by deviceId) a peer reachable at a known address, e.g. typed by the user. */
+    fun addManualPeer(endpoint: PeerEndpoint) {
+        manualPeers.update { it.upsert(endpoint) }
+    }
+
+    override fun pair(deviceId: String) = launchAction { runPair(it, deviceId) }
+
+    override fun send(deviceId: String, items: List<OutgoingItem>) = launchAction { runSend(it, deviceId, items) }
+
+    override fun setPolicy(p: ReceivePolicy) {
+        _policy.value = p
+        saveSettings()
+    }
+
+    /** Persists [name] (trimmed, at most 64 chars; blank is ignored) and re-advertises. */
+    override fun setName(name: String) {
+        val clean = name.trim().take(MAX_NAME_LENGTH)
+        if (clean.isEmpty()) return
+        _localName.value = clean
+        saveSettings()
+        val c = core ?: return
+        scope.launch {
+            discoveryLock.withLock {
+                discovery.stop()
+                discovery.start(advert(c))
+            }
+        }
+    }
+
+    override fun unpair(deviceId: String) {
+        core?.trust?.remove(deviceId)
+    }
+
+    // --- Outgoing ---
+
+    private suspend fun runPair(core: NodeCore, deviceId: String) {
+        val endpoint = endpoint(deviceId) ?: return emit(NodeEvent.Error("device not found"))
+        val conn = connect(core, endpoint) ?: return
+        conn.use {
+            // The certificate must belong to the device we meant to pair with (CN = deviceId).
+            if (conn.peerDeviceId != deviceId) return emit(NodeEvent.Error("device id mismatch"))
+            val result = PairingSession.runClient(
+                conn, localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
+            ) { code ->
+                prompt(pairingSlot) { PairingPrompt(endpoint.advert.name, code, it) }
+                    ?: false.also { emit(NodeEvent.Error("another pairing is in progress")) }
+            }
+            onPairingResult(core, result, deviceId)
+        }
+    }
+
+    private suspend fun runSend(core: NodeCore, deviceId: String, items: List<OutgoingItem>) {
+        if (core.trust.peers.value.none { it.deviceId == deviceId }) return emit(NodeEvent.Error("not paired"))
+        val endpoint = endpoint(deviceId) ?: return emit(NodeEvent.Error("device not found"))
+        val conn = connect(core, endpoint) ?: return
+        conn.use {
+            // Before any data: the peer must present the certificate we paired with.
+            if (!core.trust.isTrusted(deviceId, conn.peerFingerprint)) {
+                return emit(NodeEvent.Error("fingerprint mismatch"))
+            }
+            val transferId = UUID.randomUUID().toString()
+            when (val result = TransferSession.send(conn, localInfo(core), items, transferId)) {
+                is TransferResult.Sent -> emit(NodeEvent.Sent(endpoint.advert.name, result.count))
+                is TransferResult.Rejected -> emit(NodeEvent.Error("rejected: ${result.reason}"))
+                is TransferResult.Failed -> emit(NodeEvent.Error("transfer failed: ${result.reason}"))
+                is TransferResult.Received -> Unit // Not produced by send.
+            }
+        }
+    }
+
+    private suspend fun connect(core: NodeCore, endpoint: PeerEndpoint): SecureConnection? =
+        try {
+            core.transport.connect(endpoint.host, endpoint.advert.port)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emit(NodeEvent.Error("could not connect to ${endpoint.advert.name}"))
+            null
+        }
+
+    private fun endpoint(deviceId: String): PeerEndpoint? =
+        manualPeers.value.firstOrNull { it.advert.deviceId == deviceId }
+            ?: discovery.peers.value.firstOrNull { it.advert.deviceId == deviceId }
+
+    /** Runs [block] in the node scope, reporting unexpected failures as [NodeEvent.Error]. */
+    private fun launchAction(block: suspend (NodeCore) -> Unit) {
+        scope.launch {
+            val c = core ?: return@launch emit(NodeEvent.Error("not started"))
+            try {
+                block(c)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emit(NodeEvent.Error(e.message ?: e.toString()))
+            }
+        }
+    }
+
+    // --- Shared with IncomingHandler ---
+
+    internal val currentPolicy: ReceivePolicy get() = _policy.value
+
+    internal val receiveDir: File get() = saveDir
+
+    internal fun localInfo(core: NodeCore) = LocalInfo(core.identity.deviceId, _localName.value, platform)
+
+    internal fun emit(event: NodeEvent) {
+        _events.tryEmit(event)
+    }
+
+    /** Trusts the peer on success; reports failures other than the local user's own reject. */
+    internal fun onPairingResult(core: NodeCore, result: PairingResult, expectedId: String) {
+        when (result) {
+            is PairingResult.Paired -> {
+                if (result.peer.deviceId != expectedId) return emit(NodeEvent.Error("device id mismatch"))
+                core.trust.add(result.peer)
+                emit(NodeEvent.Paired(result.peer.name))
+            }
+            is PairingResult.Failed ->
+                if (result.reason != "rejected") emit(NodeEvent.Error("pairing failed: ${result.reason}"))
+        }
+    }
+
+    /**
+     * Shows a prompt in [slot] and waits (cancellably) for its answer. Returns null without
+     * showing anything if another prompt is already visible there. The prompt's respond is
+     * idempotent (first answer wins); the slot is cleared when this returns or is cancelled.
+     */
+    internal suspend fun <P : Any> prompt(slot: MutableStateFlow<P?>, build: ((Boolean) -> Unit) -> P): Boolean? {
+        val answer = CompletableDeferred<Boolean>()
+        val shown = build { answer.complete(it) }
+        if (!slot.compareAndSet(null, shown)) return null
+        try {
+            return answer.await()
+        } finally {
+            slot.compareAndSet(shown, null)
+        }
+    }
+
+    // --- Settings ---
+
+    private fun advert(core: NodeCore) = Advert(core.identity.deviceId, _localName.value, platform, port)
+
+    private fun loadSettings() {
+        val text = settingsStorage.read() ?: return
+        val settings = try {
+            ProtocolJson.decodeFromString<Settings>(text)
+        } catch (e: SerializationException) {
+            return
+        } catch (e: IllegalArgumentException) {
+            return
+        }
+        settings.name.trim().take(MAX_NAME_LENGTH).takeIf { it.isNotEmpty() }?.let { _localName.value = it }
+        _policy.value = settings.policy
+    }
+
+    /** Writes the current values; the lock makes the last write reflect the latest update. */
+    private fun saveSettings() = synchronized(settingsLock) {
+        settingsStorage.write(ProtocolJson.encodeToString(Settings(_localName.value, _policy.value)))
+    }
+
+    private fun started(): NodeCore = core ?: error("MersalNode is not started")
+}

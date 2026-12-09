@@ -1,0 +1,50 @@
+package com.aslan.mersal.node
+
+import com.aslan.mersal.protocol.OfferItem
+import com.aslan.mersal.transfer.OutgoingItem
+import com.aslan.mersal.transfer.ReceivePolicy
+import com.aslan.mersal.transfer.ReceivedItem
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+
+data class NearbyDevice(val deviceId: String, val name: String, val platform: String, val paired: Boolean)
+
+/** A pairing code to compare with the other device. [respond] is idempotent: the first call wins. */
+data class PairingPrompt(val peerName: String, val code: String, val respond: (Boolean) -> Unit)
+
+/** An offer from an untrusted sender (ASK policy). [respond] is idempotent: the first call wins. */
+data class IncomingPrompt(val peerName: String, val items: List<OfferItem>, val respond: (Boolean) -> Unit)
+
+sealed interface NodeEvent {
+    data class Received(val from: String, val item: ReceivedItem) : NodeEvent
+
+    data class Sent(val to: String, val count: Int) : NodeEvent
+
+    data class Paired(val name: String) : NodeEvent
+
+    data class Error(val message: String) : NodeEvent
+}
+
+/** What the UI sees of the local node. Actions run asynchronously and report through [events]. */
+interface NodeController {
+    val localName: StateFlow<String>
+    val nearby: StateFlow<List<NearbyDevice>>
+
+    /** At most one at a time; null when no pairing is awaiting the user. */
+    val pairingPrompt: StateFlow<PairingPrompt?>
+
+    /** At most one at a time; null when no incoming offer is awaiting the user. */
+    val incomingPrompt: StateFlow<IncomingPrompt?>
+    val events: SharedFlow<NodeEvent>
+    val policy: StateFlow<ReceivePolicy>
+
+    fun pair(deviceId: String)
+
+    fun send(deviceId: String, items: List<OutgoingItem>)
+
+    fun setPolicy(p: ReceivePolicy)
+
+    fun setName(name: String)
+
+    fun unpair(deviceId: String)
+}

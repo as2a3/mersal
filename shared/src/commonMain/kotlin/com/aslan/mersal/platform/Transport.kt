@@ -7,6 +7,12 @@ import com.aslan.mersal.protocol.FrameChannel
 interface SecureConnection : FrameChannel {
     /** Fingerprint of the certificate the peer presented during the handshake. */
     val peerFingerprint: Fingerprint
+
+    /**
+     * CN of the peer's certificate subject (identities use CN = deviceId), or null if the
+     * transport cannot tell. Callers tie the peer's claimed deviceId to its certificate with it.
+     */
+    val peerDeviceId: String? get() = null
 }
 
 /** A bound listening endpoint. Closing it stops accepting new connections. */
