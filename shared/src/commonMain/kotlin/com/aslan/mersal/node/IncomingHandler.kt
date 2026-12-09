@@ -2,7 +2,6 @@ package com.aslan.mersal.node
 
 import com.aslan.mersal.pairing.PairingResult
 import com.aslan.mersal.pairing.PairingSession
-import com.aslan.mersal.platform.DirectoryFileSink
 import com.aslan.mersal.platform.SecureConnection
 import com.aslan.mersal.protocol.ErrorMsg
 import com.aslan.mersal.protocol.FrameType
@@ -79,7 +78,7 @@ internal class IncomingHandler(private val node: MersalNode) {
         var userDeclined = false
         val result = try {
             PairingSession.runServer(
-                conn, hello, node.localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
+                conn, hello, node.localInfo(core), core.fingerprint, conn.peerFingerprint,
             ) { peerName, code ->
                 // Only one pairing prompt at a time: a concurrent request is declined unprompted.
                 val replaces = node.replacesPairing(core, hello.deviceId, conn.peerFingerprint)
@@ -102,7 +101,7 @@ internal class IncomingHandler(private val node: MersalNode) {
         val result = try {
             TransferSession.receive(
                 conn, hello, node.localInfo(core), conn.peerFingerprint, core.trust, node.currentPolicy,
-                DirectoryFileSink(node.receiveDir),
+                node.fileSink(),
             ) { from, offer ->
                 // Only one incoming prompt at a time: a concurrent untrusted offer is refused as busy.
                 when (node.prompt(node.incomingSlot) { IncomingPrompt(from.deviceName, offer.items, trusted = false, respond = it) }) {

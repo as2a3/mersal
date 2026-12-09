@@ -8,20 +8,20 @@ import com.aslan.mersal.pairing.LocalInfo
 import com.aslan.mersal.pairing.PairingResult
 import com.aslan.mersal.pairing.PairingSession
 import com.aslan.mersal.platform.ConnectionLimits
-import com.aslan.mersal.platform.DeviceIdentity
-import com.aslan.mersal.platform.FileTextStorage
 import com.aslan.mersal.platform.Listener
 import com.aslan.mersal.platform.SecureConnection
-import com.aslan.mersal.platform.TlsTransport
+import com.aslan.mersal.platform.SecureTransport
 import com.aslan.mersal.protocol.Fingerprint
 import com.aslan.mersal.protocol.ProtocolJson
 import com.aslan.mersal.protocol.capDeviceName
+import com.aslan.mersal.transfer.FileSink
 import com.aslan.mersal.transfer.OutgoingItem
 import com.aslan.mersal.transfer.ReceivePolicy
 import com.aslan.mersal.transfer.TransferResult
 import com.aslan.mersal.transfer.TransferSession
 import com.aslan.mersal.trust.TrustStore
 import com.aslan.mersal.trust.TrustedPeer
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -46,12 +46,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import java.io.File
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.Volatile
+import kotlin.uuid.Uuid
 
-/** Fixed PKCS12 password (ruling R3). Keychain/Keystore-backed protection comes in a later phase. */
-private val IDENTITY_PASSWORD = "mersal-identity-v1".toCharArray()
 private const val MAX_NAME_LENGTH = 64
 
 /** A missing or blank name falls back to the default name; a missing policy to ASK. */
@@ -59,24 +56,27 @@ private const val MAX_NAME_LENGTH = 64
 private data class Settings(val name: String? = null, val policy: ReceivePolicy = ReceivePolicy.ASK)
 
 /** What [start] loads; immutable afterwards. */
-internal class NodeCore(val identity: DeviceIdentity, val transport: TlsTransport, val trust: TrustStore)
+internal class NodeCore(val deviceId: String, val transport: SecureTransport, val trust: TrustStore) {
+    val fingerprint: Fingerprint get() = transport.localFingerprint
+}
 
 /**
- * The local Mersal node: identity, TLS transport, discovery, trust store, settings, and the
- * pairing/transfer sessions, behind [NodeController]. Persists `identity.p12`, `trust.json` and
- * `settings.json` under [dataDir]; received files go to [saveDir].
+ * The local Mersal node: identity, secure transport, discovery, trust store, settings, and the
+ * pairing/transfer sessions, behind [NodeController]. Identity, persistence and the save
+ * location come from [platform]; [platformName] is advertised to peers.
  *
  * All work runs in a child of [scope] on [Dispatchers.IO]. A node is started once; [stop] is final.
- * [limits] bound idle peers and concurrent incoming connections.
+ * [limits] are the connection limits this node was configured with; the platform's transport
+ * applies them. [throttle] limits incoming pairing attempts.
  */
 class MersalNode(
-    private val dataDir: File,
-    private val saveDir: File,
-    private val platform: String,
+    private val platform: NodePlatform,
+    private val platformName: String,
     private val defaultName: String,
     private val discovery: Discovery,
     scope: CoroutineScope,
-    private val limits: ConnectionLimits = ConnectionLimits(),
+    val limits: ConnectionLimits = ConnectionLimits(),
+    throttle: PairingThrottle = PairingThrottle(),
 ) : NodeController {
     private val job = SupervisorJob(scope.coroutineContext[Job])
     private val scope = CoroutineScope(scope.coroutineContext + job + Dispatchers.IO)
@@ -84,7 +84,7 @@ class MersalNode(
     /** Parent of pending settings/trust writes, which [stop] lets finish before cancelling. */
     private val persistJob = SupervisorJob(job)
     private val persistScope = CoroutineScope(this.scope.coroutineContext + persistJob)
-    private val startCalled = AtomicBoolean(false)
+    private val startCalled = MutableStateFlow(false)
 
     /** Set under [discoveryLock] by [stop]; nothing is advertised afterwards. */
     private var stopped = false
@@ -101,13 +101,13 @@ class MersalNode(
     @Volatile
     private var listener: Listener? = null
 
-    private val settingsStorage = FileTextStorage(File(dataDir, "settings.json"))
-    private val settingsLock = Any()
+    private val settingsStorage = platform.settingsStorage()
+    private val settingsLock = Mutex()
     private val discoveryLock = Mutex()
     private val incoming = IncomingHandler(this)
 
     /** Limits incoming pairing attempts per IP and overall. Replaceable before [start] (tests inject a clock). */
-    internal var pairThrottle = PairingThrottle()
+    internal var pairThrottle = throttle
 
     private val _localName = MutableStateFlow(defaultName)
     private val _policy = MutableStateFlow(ReceivePolicy.ASK)
@@ -141,7 +141,7 @@ class MersalNode(
         }.stateIn(this.scope, SharingStarted.Eagerly, emptyList())
 
     /** This device's id. Only valid after [start]. */
-    val deviceId: String get() = started().identity.deviceId
+    val deviceId: String get() = started().deviceId
 
     /** The bound listening port. Only valid after [start]. */
     val port: Int get() = listener?.port ?: error("MersalNode is not started")
@@ -153,17 +153,17 @@ class MersalNode(
     suspend fun start() {
         check(startCalled.compareAndSet(false, true)) { "MersalNode already started" }
         val started = withContext(Dispatchers.IO) {
-            val identity = DeviceIdentity.loadOrCreate(File(dataDir, "identity.p12"), IDENTITY_PASSWORD)
-            val trust = TrustStore(FileTextStorage(File(dataDir, "trust.json")))
+            val identity = platform.loadIdentity()
+            val trust = TrustStore(platform.trustStorage())
             loadSettings()
-            val c = NodeCore(identity, TlsTransport(identity, limits = limits), trust)
+            val c = NodeCore(identity.deviceId, identity.transport, trust)
             listener = c.transport.listen(0) { conn -> incoming.handle(c, conn) }
             c
         }
         core = started
         trusted.value = started.trust.peers.value
         scope.launch { started.trust.peers.collect { trusted.value = it } }
-        selfId.value = started.identity.deviceId
+        selfId.value = started.deviceId
         discoveryLock.withLock { syncDiscovery() }
     }
 
@@ -258,7 +258,7 @@ class MersalNode(
     }
 
     /** Runs a disk write on the node scope (IO); failures are reported as [NodeEvent.Error]. */
-    private fun persist(what: String, write: () -> Unit) {
+    private fun persist(what: String, write: suspend () -> Unit) {
         persistScope.launch {
             try {
                 write()
@@ -277,7 +277,7 @@ class MersalNode(
             // The certificate must belong to the device we meant to pair with (CN = deviceId).
             if (conn.peerDeviceId != deviceId) return emit(NodeEvent.Error("device id mismatch"))
             val result = PairingSession.runClient(
-                conn, localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
+                conn, localInfo(core), core.fingerprint, conn.peerFingerprint,
             ) { code ->
                 prompt(pairingSlot) {
                     PairingPrompt(
@@ -301,7 +301,7 @@ class MersalNode(
                 return emit(NodeEvent.Error("fingerprint mismatch"))
             }
             val peerName = trustedName(core, deviceId, conn.peerFingerprint) ?: capDeviceName(endpoint.advert.name)
-            val transferId = UUID.randomUUID().toString()
+            val transferId = Uuid.random().toString()
             val totalBytes = items.sumOf { (it as? OutgoingItem.File)?.size ?: 0L }
             fun progress(sent: Long) = SendProgress(transferId, deviceId, peerName, sent, totalBytes)
             _activeSends.update { it + progress(0) }
@@ -353,9 +353,10 @@ class MersalNode(
 
     internal val currentPolicy: ReceivePolicy get() = _policy.value
 
-    internal val receiveDir: File get() = saveDir
+    /** Where an incoming transfer saves its files. */
+    internal fun fileSink(): FileSink = platform.fileSink()
 
-    internal fun localInfo(core: NodeCore) = LocalInfo(core.identity.deviceId, _localName.value, platform)
+    internal fun localInfo(core: NodeCore) = LocalInfo(core.deviceId, _localName.value, platformName)
 
     internal fun emit(event: NodeEvent) {
         _events.tryEmit(event)
@@ -407,7 +408,7 @@ class MersalNode(
 
     // --- Settings ---
 
-    private fun advert(core: NodeCore) = Advert(core.identity.deviceId, _localName.value, platform, port)
+    private fun advert(core: NodeCore) = Advert(core.deviceId, _localName.value, platformName, port)
 
     private fun loadSettings() {
         val text = settingsStorage.read() ?: return
@@ -423,7 +424,7 @@ class MersalNode(
     }
 
     /** Writes the current values; the lock makes the last write reflect the latest update. */
-    private fun saveSettings() = synchronized(settingsLock) {
+    private suspend fun saveSettings() = settingsLock.withLock {
         settingsStorage.write(ProtocolJson.encodeToString(Settings(_localName.value, _policy.value)))
     }
 
