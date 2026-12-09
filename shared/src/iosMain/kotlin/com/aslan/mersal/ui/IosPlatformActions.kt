@@ -4,10 +4,16 @@ import com.aslan.mersal.platform.PlatformActions
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 
-/** iOS host actions. Call on the main thread (the view model does, from UI events). */
+/**
+ * iOS host actions. Callable from any thread: the view model copies received text from its event
+ * coroutine (a background thread), so every UIKit call is dispatched to the main queue. Invalid input
+ * throws at once; the UIKit call itself runs asynchronously.
+ */
 class IosPlatformActions : PlatformActions {
-    override fun copyToClipboard(text: String) {
+    override fun copyToClipboard(text: String) = onMain {
         UIPasteboard.generalPasteboard.string = text
     }
 
@@ -29,7 +35,9 @@ class IosPlatformActions : PlatformActions {
      * No canOpenURL pre-check: it returns false for schemes not listed in LSApplicationQueriesSchemes
      * (such as shareddocuments), and the view model already only offers links it can open (http/https).
      */
-    private fun open(url: NSURL) {
+    private fun open(url: NSURL) = onMain {
         UIApplication.sharedApplication.openURL(url, options = emptyMap<Any?, Any?>(), completionHandler = null)
     }
+
+    private fun onMain(block: () -> Unit) = dispatch_async(dispatch_get_main_queue(), block)
 }

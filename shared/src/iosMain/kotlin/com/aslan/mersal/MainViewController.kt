@@ -55,7 +55,7 @@ private class IosApp {
 
     /** Created before the node starts so no event is missed. */
     val viewModel = MersalViewModel(node, IosPlatformActions(), scope)
-    val picker = IosFilePicker()
+    val picker = IosFilePicker { viewModel.reportError(it) }
 
     private val _startError = MutableStateFlow<String?>(null)
 
@@ -75,6 +75,7 @@ private class IosApp {
     }
 
     init {
+        IosFilePicker.clearPickedCopies() // No send from an earlier run can still need them.
         // One collector applies the changes in order; only the latest state matters.
         scope.launch {
             foreground.collect { active ->

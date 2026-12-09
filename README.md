@@ -55,7 +55,12 @@ Run both apps on the same Mac. The simulator shares the Mac's network, so Bonjou
      it); desktop saves to `~/Downloads/Mersal`.
    - [ ] Send a text and a link. Text can be copied; the link opens in the browser.
    - [ ] A file with a name that already exists on the receiver is saved as "name (1).ext", never overwritten.
-6. Re-pair warning:
+6. Suspension (on a real iPhone; the simulator does not reclaim sockets):
+   - [ ] With the app in the foreground, lock the phone for several minutes (5+), then unlock it with the app still
+     in front. Within a few seconds the phone is again listed on the desktop, and a file and a text sent from the
+     desktop arrive. (iOS may reclaim a suspended app's listening socket; the app then listens again, possibly on
+     a new port, and re-advertises it.)
+7. Re-pair warning:
    - [ ] Quit the desktop app and give it a new certificate for the same device id: note the id (the CN of
      `~/.mersal/identity.p12`, `keytool -list -v -keystore ~/.mersal/identity.p12 -storepass mersal-identity-v1`),
      move the file away, and run

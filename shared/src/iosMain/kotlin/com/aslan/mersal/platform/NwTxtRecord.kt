@@ -57,5 +57,6 @@ internal fun txtRecordToMap(record: nw_txt_record_t): Map<String, String> {
 
 /** Logs a Network.framework-side problem that is handled (not thrown). */
 internal fun nwLog(message: String) {
-    NSLog("Mersal: %@", message)
+    // No varargs: a Kotlin String passed for %@ is not an NSString and crashes NSLog. Escape it instead.
+    NSLog("Mersal: " + message.replace("%", "%%"))
 }

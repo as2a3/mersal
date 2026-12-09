@@ -4,6 +4,7 @@ import com.aslan.mersal.platform.ConnectionLimits
 import com.aslan.mersal.platform.IosListener
 import com.aslan.mersal.platform.IosTlsTransport
 import com.aslan.mersal.platform.endpointAddress
+import com.aslan.mersal.platform.nwLog
 import com.aslan.mersal.platform.txtRecordOf
 import com.aslan.mersal.platform.txtRecordOfBytes
 import com.aslan.mersal.platform.txtRecordToMap
@@ -130,6 +131,12 @@ class NwDiscoveryTest {
     }
 
     // --- Lifecycle ---
+
+    @Test
+    fun nwLogDoesNotCrashOnAnyMessage() {
+        nwLog("plain")
+        nwLog("format characters: 100% %@ %s %d %n")
+    }
 
     @Test
     fun startWithoutListenerThrowsAndCanRetry() = runBlocking {

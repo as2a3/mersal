@@ -81,6 +81,9 @@ class IosDirectoryFileSink(dir: String) : FileSink {
     private val lock = NSLock()
     private val temps = HashMap<String, String>()
 
+    /** Test seam: runs with the target path between the exists() check and the rename in [commit]. */
+    internal var beforeRename: ((String) -> Unit)? = null
+
     /** True for anything at [name], including a dangling symlink (lstat does not follow it). */
     override fun exists(name: String): Boolean = pathExists("$dir/$name")
 
@@ -121,6 +124,7 @@ class IosDirectoryFileSink(dir: String) : FileSink {
                 if (!isPlainName(name)) throw IOException("Unsafe file name: $name")
                 if (exists(name)) return@repeat nextName()
                 val target = "$dir/$name"
+                beforeRename?.invoke(target)
                 if (renamex_np(temp, target, RENAME_EXCL.convert()) == 0) return target
                 if (errno == EEXIST) return@repeat nextName() // Created after the check above.
                 throw posixError("rename to $target")

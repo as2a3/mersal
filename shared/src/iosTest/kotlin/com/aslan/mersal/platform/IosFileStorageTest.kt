@@ -77,6 +77,41 @@ class IosFileStorageTest {
     }
 
     @Test
+    fun commitNeverOverwritesANameTakenAfterTheExistsCheck() {
+        val dir = "$root/save"
+        val sink = IosDirectoryFileSink(dir)
+        sink.openTemp(".t-0.part").use { it.writeString("new") }
+        val targets = mutableListOf<String>()
+        sink.beforeRename = { target ->
+            targets += target
+            if (targets.size == 1) writeText(target, "old") // Wins the race: RENAME_EXCL must refuse it.
+        }
+        val path = sink.commit(".t-0.part", "a.txt")
+        assertEquals(listOf("$dir/a.txt", "$dir/a (1).txt"), targets)
+        assertEquals("$dir/a (1).txt", path)
+        assertEquals("old", readText("$dir/a.txt"))
+        assertEquals("new", readText(path))
+        assertEquals(listOf("a (1).txt", "a.txt"), list(dir))
+    }
+
+    @Test
+    fun commitNeverReplacesASymlinkCreatedAfterTheExistsCheck() {
+        val dir = "$root/save"
+        val sink = IosDirectoryFileSink(dir)
+        sink.openTemp(".t-0.part").use { it.writeString("new") }
+        writeText("$root/outside.txt", "outside")
+        var first = true
+        sink.beforeRename = { target ->
+            if (first) assertEquals(0, symlink("$root/outside.txt", target))
+            first = false
+        }
+        val path = sink.commit(".t-0.part", "a.txt")
+        assertEquals("$dir/a (1).txt", path)
+        assertEquals("outside", readText("$root/outside.txt"), "the symlink's target is untouched")
+        assertEquals("$root/outside.txt", NSFileManager.defaultManager.destinationOfSymbolicLinkAtPath("$dir/a.txt", null))
+    }
+
+    @Test
     fun commitSkipsADanglingSymlinkWithTheSameName() {
         val dir = "$root/save".also(::mkdirs)
         assertEquals(0, symlink("$root/missing/target", "$dir/a.txt"))
@@ -112,9 +147,11 @@ class IosFileStorageTest {
     fun commitRefusesNamesOutsideTheDir() {
         val dir = "$root/save"
         val sink = IosDirectoryFileSink(dir)
-        sink.openTemp(".t-0.part").close()
-        assertFailsWith<IOException> { sink.commit(".t-0.part", "../escape.txt") }
-        assertEquals(emptyList(), list(dir), "temp file removed")
+        for (name in listOf("../escape.txt", "$root/abs.txt", "/abs.txt", "sub/x.txt", ".", "..", "", "a\u0000b.txt")) {
+            sink.openTemp(".t-0.part").close()
+            assertFailsWith<IOException>(name) { sink.commit(".t-0.part", name) }
+            assertEquals(emptyList(), list(dir), "temp file removed for '$name'")
+        }
         assertEquals(listOf("save"), list(root))
     }
 

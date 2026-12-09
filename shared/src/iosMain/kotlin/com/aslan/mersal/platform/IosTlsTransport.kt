@@ -10,6 +10,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.IOException
@@ -281,6 +284,15 @@ class IosListener internal constructor(
     private var boundPort = 0
     override val port: Int get() = boundPort
 
+    private val _failed = MutableStateFlow(false)
+
+    /**
+     * True once the listener stopped working after it was ready (Network.framework reported `failed`,
+     * or it was cancelled without [close], e.g. iOS reclaimed its socket while the app was suspended).
+     * It accepts nothing more; the owner should [close] it and listen again. Never set by [close].
+     */
+    val failed: StateFlow<Boolean> = _failed.asStateFlow()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /** Guards every field below; they are touched from the listener queue and handler coroutines. */
@@ -300,8 +312,15 @@ class IosListener internal constructor(
         nw_listener_set_state_changed_handler(listener) { state, error ->
             when (state) {
                 nw_listener_state_ready -> ready.complete(nw_listener_get_port(listener).toInt())
-                nw_listener_state_failed, nw_listener_state_cancelled ->
-                    ready.completeExceptionally(IOException("Listener not started: state $state ${error?.describe() ?: ""}"))
+                nw_listener_state_failed, nw_listener_state_cancelled -> {
+                    val wasReady = !ready.completeExceptionally(
+                        IOException("Listener not started: state $state ${error?.describe() ?: ""}"),
+                    )
+                    if (wasReady && !lock.locked { closed }) {
+                        nwLog("listener on port $boundPort stopped: state $state ${error?.describe() ?: ""}")
+                        _failed.value = true
+                    }
+                }
             }
         }
         nw_listener_set_new_connection_handler(listener) { connection -> if (connection != null) accept(connection) }
@@ -378,6 +397,11 @@ class IosListener internal constructor(
     /** Stops advertising; the listener keeps accepting connections. */
     fun stopAdvertising() {
         nw_listener_set_advertise_descriptor(listener, null)
+    }
+
+    /** Test seam: cancels the listener as the system would, without [close]; [failed] turns true. */
+    internal fun simulateSystemCancel() {
+        nw_listener_cancel(listener)
     }
 
     override fun close() {

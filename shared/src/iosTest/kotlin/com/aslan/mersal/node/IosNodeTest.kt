@@ -83,7 +83,8 @@ class IosNodeTest {
                     a.node.pair(b.node.deviceId)
                     a.events.await { list -> list.firstOrNull { it is NodeEvent.Paired || it is NodeEvent.Error } }
                         .let { assertEquals(NodeEvent.Paired("B"), it, "A: ${a.events.value}") }
-                    b.events.await { list -> list.filterIsInstance<NodeEvent.Paired>().firstOrNull() }
+                    b.events.await { list -> list.firstOrNull { it is NodeEvent.Paired || it is NodeEvent.Error } }
+                        .let { assertEquals(NodeEvent.Paired("A"), it, "B: ${b.events.value}") }
                     assertEquals(2, codes.value.size)
                     assertEquals(codes.value[0], codes.value[1])
 

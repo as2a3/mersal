@@ -78,7 +78,7 @@ private const val MAX_CONCURRENT_RESOLVES = 4
  * `_mersal._tcp` (instance name [serviceInstanceName], TXT [Advert.toTxt]) on the listener returned by
  * [listener] via [IosListener.advertise]; the advertised port is that listener's port. [start] throws
  * [IllegalStateException] if there is no listener yet (MersalNode listens before it starts discovery).
- * [stop] calls [IosListener.stopAdvertising].
+ * [stop] calls [IosListener.stopAdvertising]. If the listener is replaced, [listenerChanged] moves the advert.
  *
  * **Browsing.** An `NWBrowser` with TXT records. If the browser fails it is recreated once, after
  * [BROWSER_RETRY_DELAY]; after a second failure browsing stays off until the next [start]. A Bonjour
@@ -105,6 +105,7 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
     private var generation = 0
     private var browser: nw_browser_t = null
     private var advertisedOn: IosListener? = null
+    private var advertisedSelf: Advert? = null
     private var scope: CoroutineScope? = null
     private val table = InstanceTable()
 
@@ -127,6 +128,7 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
             )
             lock.locked {
                 advertisedOn = target
+                advertisedSelf = self
                 scope = resolveScope
             }
             target.advertise(serviceInstanceName(self.name, self.deviceId), NW_SERVICE_TYPE, self.toTxt())
@@ -227,6 +229,25 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
 
     override suspend fun stop() = teardown()
 
+    /**
+     * Call after the listener that [listener] returns was replaced (e.g. the old one failed): while
+     * started, the advert moves to the new listener (and so to its port). No-op when stopped.
+     */
+    fun listenerChanged() {
+        lock.locked {
+            val self = advertisedSelf ?: return // Not started (or start is still running).
+            val target = listener() ?: return
+            if (target === advertisedOn) return
+            advertisedOn?.stopAdvertising()
+            advertisedOn = target
+            // Under the lock, so a concurrent stop() cannot run between this and its stopAdvertising().
+            target.advertise(serviceInstanceName(self.name, self.deviceId), NW_SERVICE_TYPE, self.toTxt())
+        }
+    }
+
+    /** The listener currently advertised on, for tests. */
+    internal val advertisingOn: IosListener? get() = lock.locked { advertisedOn }
+
     private fun teardown() {
         val (b, target, resolveScope) = lock.locked {
             Triple(browser, advertisedOn, scope).also {
@@ -234,6 +255,7 @@ class NwDiscovery(private val listener: () -> IosListener?) : Discovery {
                 generation++
                 browser = null
                 advertisedOn = null
+                advertisedSelf = null
                 scope = null
                 resolving.clear()
                 table.clear()
