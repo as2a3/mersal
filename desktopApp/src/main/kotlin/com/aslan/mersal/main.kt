@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import com.aslan.mersal.discovery.Discovery
+import com.aslan.mersal.discovery.DnsSdDiscovery
 import com.aslan.mersal.discovery.JmDnsDiscovery
 import com.aslan.mersal.discovery.lanBindAddress
 import com.aslan.mersal.node.MersalNode
@@ -60,6 +62,18 @@ private val desktopPicker = FilePicker { onPicked ->
     onPicked(dialog.files.filter { it.isFile }.map { outgoingFile(it) })
 }
 
+/**
+ * On macOS, discovery goes through the system Bonjour daemon (dns-sd): user-space multicast, which
+ * JmDNS needs, can be blocked there (e.g. by a network-filter extension). Elsewhere, or without
+ * dns-sd, JmDNS is bound to the LAN explicitly: the default can land on a VPN tunnel (see lanBindAddress).
+ */
+private fun desktopDiscovery(): Discovery =
+    if (System.getProperty("os.name").orEmpty().startsWith("Mac") && DnsSdDiscovery.isAvailable()) {
+        DnsSdDiscovery()
+    } else {
+        JmDnsDiscovery(lanBindAddress())
+    }
+
 fun main() {
     val home = System.getProperty("user.home")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -69,8 +83,7 @@ fun main() {
         saveDir = File(home, "Downloads/Mersal"),
         platform = "desktop",
         defaultName = hostName,
-        // Bind mDNS to the LAN explicitly: the default can land on a VPN tunnel (see lanBindAddress).
-        discovery = JmDnsDiscovery(lanBindAddress()),
+        discovery = desktopDiscovery(),
         scope = scope,
     )
     // Created before start() so no event is missed.
