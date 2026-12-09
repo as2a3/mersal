@@ -106,7 +106,7 @@ class MersalNode(
     private val discoveryLock = Mutex()
     private val incoming = IncomingHandler(this)
 
-    /** Limits failed incoming pairing attempts per IP. Replaceable before [start] (tests inject a clock). */
+    /** Limits incoming pairing attempts per IP and overall. Replaceable before [start] (tests inject a clock). */
     internal var pairThrottle = PairingThrottle()
 
     private val _localName = MutableStateFlow(defaultName)
@@ -381,8 +381,11 @@ class MersalNode(
                 }
                 emit(NodeEvent.Paired(result.peer.name))
             }
-            is PairingResult.Failed ->
-                if (result.reason != "rejected") emit(NodeEvent.Error("pairing failed: ${result.reason}"))
+            is PairingResult.Failed -> when (result.reason) {
+                "rejected" -> Unit
+                "busy" -> emit(NodeEvent.Error("Pairing refused — too many attempts, try again in a minute"))
+                else -> emit(NodeEvent.Error("pairing failed: ${result.reason}"))
+            }
         }
     }
 

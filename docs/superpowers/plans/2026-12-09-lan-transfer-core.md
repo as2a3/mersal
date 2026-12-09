@@ -18,7 +18,7 @@
 - Every new dependency goes in `gradle/libs.versions.toml`. Use the latest stable version that resolves from Maven Central or Google.
 - Service type `_mersal._tcp.local.`. TXT keys `id`, `name`, `platform`, `v`=`1`.
 - Frame header: `u8 type` + `u32 BE length`. `MAX_PAYLOAD = 65536`. Type codes exactly as in the spec table: HELLO 0x01, PAIR_CONFIRM 0x02, PAIR_REVEAL 0x03, OFFER 0x10, ACCEPT 0x11, REJECT 0x12, CHUNK 0x20, ITEM_END 0x21, DONE 0x30, ERROR 0x7F.
-- Pairing is commit/reveal with the responder committing (Bluetooth SSP order): the client's HELLO(pair) carries no nonce or commit; the server's HELLO carries `commit` = base64(SHA-256(nonceS)); the client then sends PAIR_REVEAL(nonceC), and only after that does the server send PAIR_REVEAL(nonceS), which the client checks against the commit. Failed incoming pair attempts are rate-limited per IP (see the spec's Pairing section).
+- Pairing is commit/reveal with the responder committing (Bluetooth SSP order): the client's HELLO(pair) carries no nonce or commit; the server's HELLO carries `commit` = base64(SHA-256(nonceS)); the client then sends PAIR_REVEAL(nonceC), and only after that does the server send PAIR_REVEAL(nonceS), which the client checks against the commit. Incoming pair attempts are rate-limited per IP and globally; refusals are ERROR{busy}, surfaced to the client as Failed("busy") (see the spec's Pairing section).
 - Pairing code: `u32be(SHA-256(fpC ‖ fpS ‖ nonceC ‖ nonceS)[0..4]) mod 10000`, zero-padded to 4 digits. C is the connecting side.
 - Fingerprint = SHA-256(cert DER), shown as lowercase hex.
 - Identity key: EC P-256, self-signed, CN = deviceId, validity 20 years. TLS protocol `TLSv1.3`, client auth required.

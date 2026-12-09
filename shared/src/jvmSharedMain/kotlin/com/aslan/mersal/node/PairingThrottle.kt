@@ -1,52 +1,105 @@
 package com.aslan.mersal.node
 
 /**
- * Limits failed incoming pairing attempts per remote host: after [maxFailures] failures within
- * [windowMs], the host is blocked for [blockMs] and its failure count starts afresh. A failure
- * is an attempt that ended before the confirm phase, i.e. without a prompt the local user saw;
- * see [IncomingHandler]. [clockMs] is a monotonic clock in milliseconds. Thread-safe.
+ * Limits incoming pairing attempts. Callers reserve a slot with [tryAcquire] before serving an
+ * attempt and hand it back with [release], saying whether the attempt failed (see
+ * [IncomingHandler] for what counts).
+ *
+ * - Per host: at most [maxInFlightPerHost] attempts at once; after [maxFailures] failures within
+ *   [windowMs] the host is refused for [blockMs], and its count starts afresh.
+ * - Globally: more than [globalMaxFailures] failures within [windowMs] from any hosts refuse
+ *   everyone for [blockMs]. Attempts in flight reserve that budget, so a parallel burst cannot
+ *   overshoot it.
+ * - At most [maxHosts] hosts are tracked; the least recently added idle one is forgotten first.
+ *
+ * [clockMs] is a monotonic clock in milliseconds. Thread-safe.
  */
 internal class PairingThrottle(
     private val maxFailures: Int = 3,
+    private val globalMaxFailures: Int = 10,
     private val windowMs: Long = 60_000,
     private val blockMs: Long = 60_000,
+    private val maxInFlightPerHost: Int = 1,
+    private val maxHosts: Int = 1024,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
-    private class HostState {
+    private class Window {
         val failures = ArrayDeque<Long>()
         var blockedUntil: Long? = null
+        var inFlight = 0
+
+        /** Drops failures that left the window and a block that ended. */
+        fun prune(now: Long, windowMs: Long) {
+            while (failures.isNotEmpty() && now - failures.first() >= windowMs) failures.removeFirst()
+            if (blockedUntil?.let { now >= it } == true) blockedUntil = null
+        }
+
+        val idle: Boolean get() = failures.isEmpty() && blockedUntil == null && inFlight == 0
     }
 
-    private val hosts = HashMap<String, HostState>()
+    private val global = Window()
+    private val hosts = LinkedHashMap<String, Window>() // Insertion order: oldest first.
 
+    /** Number of hosts currently tracked (for tests). */
+    val trackedHosts: Int @Synchronized get() = hosts.size
+
+    /** Reserves a slot for an attempt from [host], or returns false if it must be refused. */
     @Synchronized
-    fun isBlocked(host: String): Boolean {
+    fun tryAcquire(host: String): Boolean {
         val now = clockMs()
         prune(now)
-        return hosts[host]?.blockedUntil != null
+        if (global.blockedUntil != null) return false
+        if (global.failures.size + global.inFlight > globalMaxFailures) return false
+        val state = hosts[host]
+        if (state != null && (state.blockedUntil != null || state.inFlight >= maxInFlightPerHost)) return false
+        (state ?: newHost(host)).inFlight++
+        global.inFlight++
+        return true
     }
 
+    /** Returns the slot taken by [tryAcquire]; [failed] attempts count toward the limits. */
     @Synchronized
-    fun recordFailure(host: String) {
+    fun release(host: String, failed: Boolean) {
         val now = clockMs()
         prune(now)
-        val state = hosts.getOrPut(host) { HostState() }
-        if (state.blockedUntil != null) return // Already refused; the block is not extended.
-        state.failures.addLast(now)
-        if (state.failures.size >= maxFailures) {
-            state.failures.clear()
-            state.blockedUntil = now + blockMs
+        global.inFlight--
+        val state = hosts[host]?.also { it.inFlight-- }
+        if (!failed) return
+        record(global, globalMaxFailures + 1, now)
+        if (state != null) record(state, maxFailures, now)
+    }
+
+    /** Adds a failure to [w]; reaching [limit] failures blocks it and starts the count afresh. */
+    private fun record(w: Window, limit: Int, now: Long) {
+        if (w.blockedUntil != null) return // Already blocked; the block is not extended.
+        w.failures.addLast(now)
+        if (w.failures.size >= limit) {
+            w.failures.clear()
+            w.blockedUntil = now + blockMs
         }
     }
 
-    /** Drops failures that left the window and blocks that ended; forgets hosts with neither. */
+    private fun newHost(host: String): Window {
+        if (hosts.size >= maxHosts) {
+            // Forget the oldest host not in flight (an in-flight one must find its entry on release).
+            val it = hosts.values.iterator()
+            while (it.hasNext()) {
+                if (it.next().inFlight == 0) {
+                    it.remove()
+                    break
+                }
+            }
+        }
+        return Window().also { hosts[host] = it }
+    }
+
     private fun prune(now: Long) {
+        global.prune(now, windowMs)
         val it = hosts.values.iterator()
         while (it.hasNext()) {
             val state = it.next()
-            while (state.failures.isNotEmpty() && now - state.failures.first() >= windowMs) state.failures.removeFirst()
-            if (state.blockedUntil?.let { now >= it } == true) state.blockedUntil = null
-            if (state.failures.isEmpty() && state.blockedUntil == null) it.remove()
+            state.prune(now, windowMs)
+            if (state.idle) it.remove()
         }
     }
 }

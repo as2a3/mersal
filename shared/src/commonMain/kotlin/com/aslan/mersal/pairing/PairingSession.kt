@@ -36,7 +36,10 @@ data class LocalInfo(val deviceId: String, val deviceName: String, val platform:
 sealed interface PairingResult {
     data class Paired(val peer: TrustedPeer) : PairingResult
 
-    /** reason is one of "rejected", "peer_rejected", "disconnected", "version", "protocol". */
+    /**
+     * reason is one of "rejected", "peer_rejected", "disconnected", "version", "protocol", or
+     * "busy" (the server refused the attempt, e.g. after too many failed ones).
+     */
     data class Failed(val reason: String) : PairingResult
 }
 
@@ -72,7 +75,7 @@ object PairingSession {
         confirm: suspend (code: String) -> Boolean,
     ): PairingResult = guarded(ch) {
         ch.sendOrAbort(helloFrame(local))
-        val frame = ch.receiveOrAbort()
+        val frame = ch.receiveOrAbort(peerCodes = setOf("version", "busy"))
         if (frame.type != FrameType.HELLO) throw protocolAbort()
         val serverHello = frame.decodeOrAbort<Hello>()
         checkPairHello(serverHello)

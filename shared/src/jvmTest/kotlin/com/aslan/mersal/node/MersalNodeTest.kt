@@ -16,6 +16,7 @@ import com.aslan.mersal.protocol.Frame
 import com.aslan.mersal.protocol.FrameType
 import com.aslan.mersal.protocol.Hello
 import com.aslan.mersal.protocol.Intent
+import com.aslan.mersal.protocol.PairReveal
 import com.aslan.mersal.protocol.jsonFrame
 import com.aslan.mersal.protocol.decode
 import com.aslan.mersal.transfer.OutgoingItem
@@ -52,6 +53,7 @@ import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.spec.ECGenParameterSpec
+import java.util.Base64
 import java.util.Date
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.AfterTest
@@ -309,7 +311,10 @@ class MersalNodeTest {
     @Test
     fun secondConcurrentIncomingPairIsAnsweredFalseWithoutPrompting() = blocking {
         val a = TestNode("A").start()
-        val b = TestNode("B").start()
+        val b = TestNode("B")
+        // A and C both connect from 127.0.0.1; let both attempts in to reach the prompt slot.
+        b.node.pairThrottle = PairingThrottle(maxInFlightPerHost = 2)
+        b.start()
         val c = TestNode("C").start()
         a.meet(b)
         c.meet(b)
@@ -540,51 +545,109 @@ class MersalNodeTest {
         assertNull(a.discovery.advert)
     }
 
+    private fun pairHelloFrame(id: DeviceIdentity) =
+        jsonFrame(FrameType.HELLO, Hello(1, id.deviceId, "Prober", "test", Intent.pair))
+
+    /** Sends a pair HELLO to [b] as [id] and returns the reply; closing aborts the attempt. */
+    private suspend fun probe(b: TestNode, id: DeviceIdentity): Frame? =
+        TlsTransport(id).connect("127.0.0.1", b.node.port).use { conn ->
+            conn.send(pairHelloFrame(id))
+            conn.receive().also { reply ->
+                if (reply?.type == FrameType.ERROR) assertNull(conn.receive(), "closed after the refusal")
+            }
+        }
+
+    private fun assertBusy(reply: Frame?) {
+        assertEquals(FrameType.ERROR, reply?.type)
+        assertEquals("busy", reply!!.decode<ErrorMsg>().code)
+    }
+
+    private suspend fun TestNode.awaitErrors(n: Int) =
+        events.awaitValue { list -> list.filterIsInstance<NodeEvent.Error>().takeIf { it.size == n } }
+
+    private fun prober() = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+
     @Test
     fun repeatedAbortedPairAttemptsFromSameIpAreThrottled() = blocking {
         val now = AtomicLong(0)
         val b = TestNode("B")
         b.node.pairThrottle = PairingThrottle(clockMs = { now.get() })
         b.start()
-        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
-        val hello = jsonFrame(FrameType.HELLO, Hello(1, other.deviceId, "Prober", "test", Intent.pair))
-
-        /** Sends a pair HELLO and returns B's reply; closing then aborts the attempt before the reveals. */
-        suspend fun probe(): Frame? =
-            TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
-                conn.send(hello)
-                conn.receive().also { reply ->
-                    if (reply?.type == FrameType.ERROR) assertNull(conn.receive(), "closed after the refusal")
-                }
-            }
-
-        suspend fun awaitFailures(n: Int) =
-            b.events.awaitValue { list -> list.filterIsInstance<NodeEvent.Error>().takeIf { it.size == n } }
-
+        val other = prober()
         repeat(3) { i ->
-            assertEquals(FrameType.HELLO, probe()?.type, "attempt ${i + 1} is served")
-            awaitFailures(i + 1)
+            assertEquals(FrameType.HELLO, probe(b, other)?.type, "attempt ${i + 1} is served")
+            b.awaitErrors(i + 1)
         }
         // The fourth attempt within the minute is refused before any commitment is sent.
-        val refused = probe()
-        assertEquals(FrameType.ERROR, refused?.type)
-        assertEquals("busy", refused!!.decode<ErrorMsg>().code)
+        assertBusy(probe(b, other))
         now.set(59_999)
-        assertEquals(FrameType.ERROR, probe()?.type, "still refused within the block")
+        assertBusy(probe(b, other))
         now.set(60_000)
-        assertEquals(FrameType.HELLO, probe()?.type, "served again after the block")
-        awaitFailures(4)
+        assertEquals(FrameType.HELLO, probe(b, other)?.type, "served again after the block")
+    }
 
-        // Attempts that reach the confirm phase (the user saw a prompt) are not counted.
-        val answers = b.autoAnswerPairing(false)
-        repeat(3) {
+    @Test
+    fun revealThenAbortAttemptsAreThrottled() = blocking {
+        // A man in the middle that learns the code (nonceS revealed, prompt raised) and then drops.
+        val b = TestNode("B").start()
+        val other = prober()
+        repeat(3) { i ->
+            TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
+                conn.send(pairHelloFrame(other))
+                val hello = conn.receive()!!.decode<Hello>()
+                assertEquals(32, Base64.getDecoder().decode(hello.commit).size)
+                conn.send(jsonFrame(FrameType.PAIR_REVEAL, PairReveal(Base64.getEncoder().encodeToString(secureRandomBytes(32)))))
+                assertEquals(FrameType.PAIR_REVEAL, conn.receive()?.type)
+                b.node.pairingPrompt.awaitValue { it }
+            }
+            b.node.pairingPrompt.awaitTrue { it == null }
+            b.awaitErrors(i + 1)
+        }
+        assertBusy(probe(b, other))
+    }
+
+    @Test
+    fun localRejectDoesNotCountAsFailure() = blocking {
+        val b = TestNode("B").start()
+        val other = prober()
+        b.autoAnswerPairing(false)
+        repeat(4) {
             val result = TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
                 PairingSession.runClient(conn, LocalInfo(other.deviceId, "Prober", "test"), other.fingerprint, conn.peerFingerprint) { true }
             }
             assertEquals(PairingResult.Failed("peer_rejected"), result)
         }
-        answers.cancel()
-        assertEquals(FrameType.HELLO, probe()?.type)
+        assertEquals(FrameType.HELLO, probe(b, other)?.type)
+    }
+
+    @Test
+    fun concurrentAttemptsFromSameIpAreRefused() = blocking {
+        val b = TestNode("B").start()
+        val other = prober()
+        TlsTransport(other).connect("127.0.0.1", b.node.port).use { first ->
+            first.send(pairHelloFrame(other))
+            assertEquals(FrameType.HELLO, first.receive()?.type) // In flight, awaiting our reveal.
+            assertBusy(probe(b, other))
+        }
+        b.awaitErrors(1) // The first attempt, abandoned, counts as one failure.
+        assertEquals(FrameType.HELLO, probe(b, other)?.type, "served again once the first ended")
+    }
+
+    @Test
+    fun busyReachesClientAsBusy() = blocking {
+        val a = TestNode("A").start()
+        val b = TestNode("B")
+        val throttle = PairingThrottle(maxFailures = 1)
+        b.node.pairThrottle = throttle
+        b.start()
+        assertTrue(throttle.tryAcquire("127.0.0.1"))
+        throttle.release("127.0.0.1", failed = true) // 127.0.0.1 is now blocked.
+        a.meet(b)
+        a.node.pair(b.node.deviceId)
+        assertEquals(
+            NodeEvent.Error("Pairing refused \u2014 too many attempts, try again in a minute"),
+            a.awaitEvent<NodeEvent.Error>(),
+        )
         assertNull(b.node.pairingPrompt.value)
     }
 

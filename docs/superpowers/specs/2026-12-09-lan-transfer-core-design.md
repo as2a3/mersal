@@ -107,9 +107,15 @@ attacker learns a code is visible to a user: the server reveals nonceS only afte
 nonceC and then shows its prompt, and the client side is the user-initiated one, so a failed
 attempt there needs the user to press Pair again and is reported to them.
 
-Rate limit (defense in depth): an incoming pair attempt that ends before the confirm phase
-(no prompt reached the local user) counts as a failure for the remote IP. After 3 failures
-within 60 s, pair HELLOs from that IP are answered ERROR{code:"busy"} and closed for 60 s.
+Rate limit (defense in depth): every incoming pair attempt counts as a failure unless it
+ends paired or the local user actively declined (a peer that drops after the reveal has learned
+a code even if the prompt vanished before anyone saw it). Refused attempts are answered
+ERROR{code:"busy"} and closed:
+- per remote IP: at most 1 attempt in flight; after 3 failures within 60 s, refused for 60 s;
+- globally: more than 10 failures within 60 s from any IPs refuse everyone for 60 s. Attempts
+  in flight reserve this budget when admitted, so a parallel burst cannot overshoot it.
+At most 1024 IPs are tracked (oldest forgotten first). A client that receives ERROR{busy}
+fails with "busy" and tells the user "Pairing refused — too many attempts, try again in a minute".
 
 ## Transfer
 

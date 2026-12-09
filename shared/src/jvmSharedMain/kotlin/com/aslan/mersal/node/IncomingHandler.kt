@@ -1,5 +1,6 @@
 package com.aslan.mersal.node
 
+import com.aslan.mersal.pairing.PairingResult
 import com.aslan.mersal.pairing.PairingSession
 import com.aslan.mersal.platform.DirectoryFileSink
 import com.aslan.mersal.platform.SecureConnection
@@ -64,26 +65,34 @@ internal class IncomingHandler(private val node: MersalNode) {
     }
 
     /**
-     * Runs the server side of pairing unless the peer's IP is throttled (then ERROR{busy}). An
-     * attempt that ends before the confirm phase (no prompt reached the local user, e.g. the peer
-     * dropped after our commitment) counts as a failure for [MersalNode.pairThrottle].
+     * Runs the server side of pairing unless [MersalNode.pairThrottle] refuses the peer's IP
+     * (then ERROR{busy}). Every attempt counts as a failure unless it ends in Paired or in the
+     * local user actively declining: an attacker who drops after our reveal has learned a code,
+     * even if our prompt was cleared before anyone saw it.
      */
     private suspend fun receivePairing(core: NodeCore, conn: SecureConnection, hello: Hello) {
         val host = conn.remoteAddress ?: UNKNOWN_HOST
         val throttle = node.pairThrottle
-        if (throttle.isBlocked(host)) {
+        if (!throttle.tryAcquire(host)) {
             return sendError(conn, "busy", "Too many failed pairing attempts; try again later")
         }
-        var reachedConfirm = false
-        val result = PairingSession.runServer(
-            conn, hello, node.localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
-        ) { peerName, code ->
-            reachedConfirm = true
-            // Only one pairing prompt at a time: a concurrent request is declined unprompted.
-            val replaces = node.replacesPairing(core, hello.deviceId, conn.peerFingerprint)
-            node.prompt(node.pairingSlot) { PairingPrompt(peerName, code, it, replaces) } ?: false
+        var userDeclined = false
+        val result = try {
+            PairingSession.runServer(
+                conn, hello, node.localInfo(core), core.identity.fingerprint, conn.peerFingerprint,
+            ) { peerName, code ->
+                // Only one pairing prompt at a time: a concurrent request is declined unprompted.
+                val replaces = node.replacesPairing(core, hello.deviceId, conn.peerFingerprint)
+                val answer = node.prompt(node.pairingSlot) { PairingPrompt(peerName, code, it, replaces) }
+                userDeclined = answer == false
+                answer ?: false
+            }
+        } catch (e: Throwable) {
+            throttle.release(host, failed = true)
+            throw e
         }
-        if (!reachedConfirm) throttle.recordFailure(host)
+        val declinedByUser = result == PairingResult.Failed("rejected") && userDeclined
+        throttle.release(host, failed = result !is PairingResult.Paired && !declinedByUser)
         node.onPairingResult(core, result, hello.deviceId)
     }
 

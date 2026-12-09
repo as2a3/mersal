@@ -428,8 +428,20 @@ class PairingSessionTest {
             PairingSession.runClient(c, clientInfo, fpC, fpS, nonce(3)) { error("must not ask the user") }
         }
         s.readHello()
-        s.send(jsonFrame(FrameType.ERROR, ErrorMsg("busy", "go away")))
+        s.send(jsonFrame(FrameType.ERROR, ErrorMsg("nope", "go away")))
         assertEquals(PairingResult.Failed("protocol"), client.await())
+    }
+
+    @Test
+    fun busyReachesClientAsBusy() = runTest(timeout = 10.seconds) {
+        val (c, s) = inMemoryChannelPair()
+        val client = async {
+            PairingSession.runClient(c, clientInfo, fpC, fpS, nonce(3)) { error("must not ask the user") }
+        }
+        s.readHello()
+        s.send(jsonFrame(FrameType.ERROR, ErrorMsg("busy", "Too many failed pairing attempts")))
+        assertEquals(PairingResult.Failed("busy"), client.await())
+        assertNull(withTimeoutOrNull(1.seconds) { s.receive() }, "nothing is sent back, the nonce least of all")
     }
 
     @Test
