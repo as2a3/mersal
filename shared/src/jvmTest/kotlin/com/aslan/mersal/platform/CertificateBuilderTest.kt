@@ -94,7 +94,16 @@ class CertificateBuilderTest {
             repeat(1 + rnd.nextInt(4)) { m[rnd.nextInt(m.size)] = rnd.nextInt(256).toByte() }
             certificateCommonName(m)
         }
-        assertTrue(true)
+    }
+
+    @Test
+    fun rejectsBadSerials() {
+        val kp = ByteArray(65).also { it[0] = 4 }
+        for (serial in listOf(ByteArray(0), ByteArray(3), ByteArray(21) { 1 }, ByteArray(20) { 0xFF.toByte() })) {
+            val r = runCatching { CertificateBuilder.selfSigned("a", kp, serial, now, plus20) { it } }
+            assertTrue(r.exceptionOrNull() is IllegalArgumentException)
+        }
+        CertificateBuilder.selfSigned("a", kp, ByteArray(20) { 0x7F }, now, plus20) { it }
     }
 
     @Test

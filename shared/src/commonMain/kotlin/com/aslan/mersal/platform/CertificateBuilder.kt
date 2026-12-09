@@ -15,6 +15,7 @@ internal object Der {
     const val CONTEXT_0_CONSTRUCTED = 0xA0
 
     fun length(len: Int): ByteArray = when {
+        len < 0 || len > 0xFFFFFF -> throw IllegalArgumentException("DER length out of range: $len")
         len < 0x80 -> byteArrayOf(len.toByte())
         len <= 0xFF -> byteArrayOf(0x81.toByte(), len.toByte())
         len <= 0xFFFF -> byteArrayOf(0x82.toByte(), (len shr 8).toByte(), len.toByte())
@@ -76,6 +77,7 @@ internal object Der {
     fun time(instant: Instant): ByteArray {
         val c = civil(instant.epochSeconds)
         val year = c[0]
+        require(year in 0..9999) { "year out of range for ASN.1 time: $year" }
         val rest = pad(c[1], 2) + pad(c[2], 2) + pad(c[3], 2) + pad(c[4], 2) + pad(c[5], 2) + "Z"
         return if (year in 1950..2049) {
             tlv(UTC_TIME, (pad(year % 100, 2) + rest).encodeToByteArray())
@@ -88,10 +90,10 @@ internal object Der {
 
     /** [year, month, day, hour, minute, second] in UTC (Hinnant civil-from-days). */
     private fun civil(epochSeconds: Long): IntArray {
-        val days = Math.floorDiv(epochSeconds, 86_400L)
+        val days = epochSeconds.floorDiv(86_400L)
         val secOfDay = (epochSeconds - days * 86_400L).toInt()
         val z = days + 719_468
-        val era = Math.floorDiv(z, 146_097L)
+        val era = z.floorDiv(146_097L)
         val doe = z - era * 146_097
         val yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
         val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
@@ -100,13 +102,6 @@ internal object Der {
         val m = (if (mp < 10) mp + 3 else mp - 9).toInt()
         val y = (yoe + era * 400 + if (m <= 2) 1 else 0).toInt()
         return intArrayOf(y, m, d, secOfDay / 3600, secOfDay % 3600 / 60, secOfDay % 60)
-    }
-}
-
-private object Math {
-    fun floorDiv(a: Long, b: Long): Long {
-        val q = a / b
-        return if (a % b != 0L && (a < 0) != (b < 0)) q - 1 else q
     }
 }
 
@@ -130,6 +125,11 @@ object CertificateBuilder {
     ): ByteArray {
         require(publicKeyX963.size == 65 && publicKeyX963[0].toInt() == 0x04) {
             "publicKeyX963 must be 65 bytes starting with 0x04"
+        }
+        val significant = serial.dropWhile { it.toInt() == 0 }
+        require(significant.isNotEmpty()) { "serial must be non-zero" }
+        require(significant.size <= 20 && (significant.size < 20 || significant[0].toInt() >= 0)) {
+            "serial must be at most 20 octets as a DER INTEGER"
         }
         val sigAlg = Der.sequence(Der.oid(OID_ECDSA_SHA256))
         val name = Der.sequence(
@@ -215,7 +215,7 @@ private fun parseCommonName(b: ByteArray): String? {
             if (oid.tag != Der.OID || oid.end - oid.start != 3) continue
             if (!CN_OID_BYTES.indices.all { b[oid.start + it] == CN_OID_BYTES[it] }) continue
             val value = readTlv(b, oid.next, atv.end) ?: return null
-            return b.copyOfRange(value.start, value.end).decodeToString()
+            return b.copyOfRange(value.start, value.end).decodeToString(throwOnInvalidSequence = true)
         }
     }
     return null
