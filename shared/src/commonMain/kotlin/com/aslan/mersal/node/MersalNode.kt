@@ -233,7 +233,34 @@ class MersalNode(
         launchAction { runPair(it, deviceId) }
     }
 
-    override fun send(deviceId: String, items: List<OutgoingItem>) = launchAction { runSend(it, deviceId, items) }
+    override fun send(deviceId: String, items: List<OutgoingItem>) = launchAction { emit(runSend(it, deviceId, items)) }
+
+    /**
+     * Like [send], but runs in the caller's coroutine and returns the outcome ([NodeEvent.Sent] or
+     * [NodeEvent.Error]), which is also emitted. Cancelling the caller ends the transfer: the
+     * connection is closed, so the peer sees it end. [onProgress] gets the file bytes sent so far
+     * and the total (0 when only text or links are sent).
+     */
+    internal suspend fun sendAndAwait(
+        deviceId: String,
+        items: List<OutgoingItem>,
+        onProgress: (sentBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): NodeEvent {
+        val c = core
+        val outcome = if (c == null) {
+            NodeEvent.Error("not started")
+        } else {
+            try {
+                withContext(Dispatchers.IO) { runSend(c, deviceId, items, onProgress) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                NodeEvent.Error(e.message ?: e.toString())
+            }
+        }
+        emit(outcome)
+        return outcome
+    }
 
     /** Updates and persists the receive policy; a no-op in [NodeMode.SendOnly]. */
     override fun setPolicy(p: ReceivePolicy) {
@@ -293,7 +320,7 @@ class MersalNode(
 
     private suspend fun runPair(core: NodeCore, deviceId: String) {
         val endpoint = endpoint(deviceId) ?: return emit(NodeEvent.Error("device not found"))
-        val conn = connect(core, endpoint) ?: return
+        val conn = connect(core, endpoint) ?: return emit(NodeEvent.Error("could not connect to ${endpoint.advert.name}"))
         conn.use {
             // The certificate must belong to the device we meant to pair with (CN = deviceId).
             if (conn.peerDeviceId != deviceId) return emit(NodeEvent.Error("device id mismatch"))
@@ -312,43 +339,48 @@ class MersalNode(
         }
     }
 
-    private suspend fun runSend(core: NodeCore, deviceId: String, items: List<OutgoingItem>) {
-        if (core.trust.peers.value.none { it.deviceId == deviceId }) return emit(NodeEvent.Error("not paired"))
-        val endpoint = endpoint(deviceId) ?: return emit(NodeEvent.Error("device not found"))
-        val conn = connect(core, endpoint) ?: return
+    /** Sends [items] to [deviceId]; returns the outcome as the event to report. */
+    private suspend fun runSend(
+        core: NodeCore,
+        deviceId: String,
+        items: List<OutgoingItem>,
+        onProgress: (sentBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): NodeEvent {
+        if (core.trust.peers.value.none { it.deviceId == deviceId }) return NodeEvent.Error("not paired")
+        val endpoint = endpoint(deviceId) ?: return NodeEvent.Error("device not found")
+        val conn = connect(core, endpoint) ?: return NodeEvent.Error("could not connect to ${endpoint.advert.name}")
         conn.use {
             // Before any data: the peer must present the certificate we paired with.
-            if (!core.trust.isTrusted(deviceId, conn.peerFingerprint)) {
-                return emit(NodeEvent.Error("fingerprint mismatch"))
-            }
+            if (!core.trust.isTrusted(deviceId, conn.peerFingerprint)) return NodeEvent.Error("fingerprint mismatch")
             val peerName = trustedName(core, deviceId, conn.peerFingerprint) ?: capDeviceName(endpoint.advert.name)
             val transferId = Uuid.random().toString()
             val totalBytes = items.sumOf { (it as? OutgoingItem.File)?.size ?: 0L }
             fun progress(sent: Long) = SendProgress(transferId, deviceId, peerName, sent, totalBytes)
             _activeSends.update { it + progress(0) }
             val result = try {
-                TransferSession.send(conn, localInfo(core), items, transferId) { sent, _ ->
+                TransferSession.send(conn, localInfo(core), items, transferId) { sent, total ->
                     _activeSends.update { list -> list.map { if (it.transferId == transferId) progress(sent) else it } }
+                    onProgress(sent, total)
                 }
             } finally {
                 _activeSends.update { list -> list.filterNot { it.transferId == transferId } }
             }
-            when (result) {
-                is TransferResult.Sent -> emit(NodeEvent.Sent(peerName, result.count))
-                is TransferResult.Rejected -> emit(NodeEvent.Error("rejected: ${result.reason}"))
-                is TransferResult.Failed -> emit(NodeEvent.Error("transfer failed: ${result.reason}"))
-                is TransferResult.Received -> Unit // Not produced by send.
+            return when (result) {
+                is TransferResult.Sent -> NodeEvent.Sent(peerName, result.count)
+                is TransferResult.Rejected -> NodeEvent.Error("rejected: ${result.reason}")
+                is TransferResult.Failed -> NodeEvent.Error("transfer failed: ${result.reason}")
+                is TransferResult.Received -> NodeEvent.Error("transfer failed: protocol") // Not produced by send.
             }
         }
     }
 
+    /** Connects to [endpoint]; null if that fails (the caller reports it). */
     private suspend fun connect(core: NodeCore, endpoint: PeerEndpoint): SecureConnection? =
         try {
             core.transport.connect(endpoint.host, endpoint.advert.port)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emit(NodeEvent.Error("could not connect to ${endpoint.advert.name}"))
             null
         }
 

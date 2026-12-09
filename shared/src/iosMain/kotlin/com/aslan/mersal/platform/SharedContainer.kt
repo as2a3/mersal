@@ -81,6 +81,48 @@ fun migrateToShared(
     return if (movedKeychain || copiedFiles) MigrationResult.Migrated else MigrationResult.NothingToMigrate
 }
 
+/**
+ * The flag file in the shared state dir that says the app has finished moving its storage there
+ * (or found nothing to move) and uses it. The share extension needs it: without it, the identity and
+ * pairings may still be in the app's own storage, which the extension cannot see.
+ */
+internal fun storageReadyFlagPath(stateDir: String) = "$stateDir/.storage-ready"
+
+/** Whether the app has marked [stateDir] ready ([markStorageReady]). */
+@OptIn(ExperimentalForeignApi::class)
+fun isStorageReady(stateDir: String): Boolean = NSFileManager.defaultManager.fileExistsAtPath(storageReadyFlagPath(stateDir))
+
+/** Atomically writes the storage-ready flag into [stateDir]; returns whether it was written. App only. */
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+internal fun markStorageReady(stateDir: String): Boolean =
+    NSString.create(string = "1\n").writeToFile(storageReadyFlagPath(stateDir), atomically = true, encoding = NSUTF8StringEncoding, error = null)
+
+/** Which storage the app starts on; see [storagePlan]. */
+internal enum class StoragePlan {
+    /** The App Group dir and the shared keychain group (after migrating into them). */
+    Shared,
+
+    /** The app's own Application Support dir and a keychain store without access group. */
+    Own,
+
+    /** Neither: the node must not start. */
+    Refuse,
+}
+
+/**
+ * [StoragePlan.Shared] when the shared storage is available. Otherwise the app's own storage, unless
+ * the app has used the shared storage before ([usedSharedBefore]: the migrated flag in its defaults,
+ * or the storage-ready flag in the App Group): then its identity is in the shared group, and a store
+ * without access group would not see it there if the group is not entitled. Its loadOrCreate would
+ * then create a new identity, and create() deletes the service's items in every group it can reach,
+ * so the identity would be lost. The app shows an error instead.
+ */
+internal fun storagePlan(sharedAvailable: Boolean, usedSharedBefore: Boolean): StoragePlan = when {
+    sharedAvailable -> StoragePlan.Shared
+    usedSharedBefore -> StoragePlan.Refuse
+    else -> StoragePlan.Own
+}
+
 /** Where [migrateKeychain] records a migration that is not verified yet. */
 internal fun migrationMarkerPath(stateDir: String) = "$stateDir/.keychain-migration-pending"
 

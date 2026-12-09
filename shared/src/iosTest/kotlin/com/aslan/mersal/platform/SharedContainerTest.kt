@@ -292,6 +292,28 @@ class SharedContainerTest {
         assertNull(sharedStateDir("group.com.aslan.mersal.not-entitled.${Random.nextInt()}"))
     }
 
+    @Test
+    fun storageReadyFlagIsWrittenAtomicallyAndRead() {
+        val dir = newTempDir("mersal-ready")
+        try {
+            assertFalse(isStorageReady(dir))
+            assertTrue(markStorageReady(dir))
+            assertTrue(isStorageReady(dir))
+            assertEquals(listOf(".storage-ready"), NSFileManager.defaultManager.contentsOfDirectoryAtPath(dir, null))
+        } finally {
+            NSFileManager.defaultManager.removeItemAtPath(dir, null)
+        }
+    }
+
+    @Test
+    fun appRefusesItsOwnStorageOnceItUsedTheSharedOne() {
+        assertEquals(StoragePlan.Shared, storagePlan(sharedAvailable = true, usedSharedBefore = false))
+        assertEquals(StoragePlan.Shared, storagePlan(sharedAvailable = true, usedSharedBefore = true))
+        assertEquals(StoragePlan.Own, storagePlan(sharedAvailable = false, usedSharedBefore = false))
+        // A store without access group could create a new identity, deleting the shared one.
+        assertEquals(StoragePlan.Refuse, storagePlan(sharedAvailable = false, usedSharedBefore = true))
+    }
+
     private fun write(path: String, text: String) {
         val ok = NSString.create(string = text).writeToFile(path, atomically = true, encoding = NSUTF8StringEncoding, error = null)
         assertTrue(ok, "write $path")

@@ -320,7 +320,9 @@ class MersalNodePlatformTest {
         try {
             val node = MersalNode(platform, "ios", "Phone", discovery, scope, mode = NodeMode.SendOnly)
             node.start()
-            assertEquals(listOf(NearbyDevice("peer-1", "Laptop", "desktop", paired = true)), node.nearby.first { it.isNotEmpty() })
+            // Wait for the exact list: nearby may first show the peer before trust is applied (paired = false).
+            val expected = listOf(NearbyDevice("peer-1", "Laptop", "desktop", paired = true))
+            assertEquals(expected, node.nearby.first { it == expected })
 
             val events = scope.recordEvents(node)
             // Unpairing does nothing in send-only mode: the peer stays trusted and can be sent to.

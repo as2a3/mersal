@@ -19,10 +19,14 @@ import com.aslan.mersal.platform.KeychainException
 import com.aslan.mersal.platform.KeychainKeyStore
 import com.aslan.mersal.platform.MigrationException
 import com.aslan.mersal.platform.StateFileMigrationException
+import com.aslan.mersal.platform.StoragePlan
+import com.aslan.mersal.platform.isStorageReady
+import com.aslan.mersal.platform.markStorageReady
 import com.aslan.mersal.platform.migrateToShared
 import com.aslan.mersal.platform.nwLog
 import com.aslan.mersal.platform.sharedKeychainGroup
 import com.aslan.mersal.platform.sharedStateDir
+import com.aslan.mersal.platform.storagePlan
 import com.aslan.mersal.ui.IosFilePicker
 import com.aslan.mersal.ui.IosPlatformActions
 import com.aslan.mersal.ui.MersalViewModel
@@ -89,7 +93,6 @@ private class IosApp {
 
     init {
         IosFilePicker.clearPickedCopies() // No send from an earlier run can still need them.
-        storage.notice?.let(viewModel::reportError)
         // One collector applies the changes in order; only the latest state matters.
         scope.launch {
             foreground.collect { active ->
@@ -139,15 +142,11 @@ private class NonFatalDiscovery(
 
 private val app by lazy { IosApp() }
 
-/**
- * Where the identity and state files live. [error] is set if the node must not start; [notice] is
- * shown once to the user when the app runs without its shared storage.
- */
+/** Where the identity and state files live. [error] is set if the node must not start. */
 private class AppStorage(
     val stateDir: String,
     val keyStore: KeychainKeyStore,
     val error: String? = null,
-    val notice: String? = null,
 )
 
 /** NSUserDefaults key set once the app's storage has been fully migrated to the shared storage. */
@@ -155,10 +154,12 @@ private const val MIGRATED_KEY = "mersal.migratedToSharedStorage"
 
 /**
  * The App Group dir and shared keychain group (shared with the share extension) when both are
- * available, after migrating the app's earlier state into them. Otherwise the app's own
- * Application Support dir and a keychain store without access group, which finds the identity in
- * any of the app's groups; a new identity would land in the app's default group, which is the shared
- * group (first in the entitlements).
+ * available, after migrating the app's earlier state into them; then the storage-ready flag tells
+ * the extension it may use them. Otherwise ([storagePlan]) the app's own Application Support dir and
+ * a keychain store without access group, which finds the identity in any of the app's groups; a new
+ * identity would land in the app's default group, which is the shared group (first in the
+ * entitlements). But if the app has used the shared storage before, the node does not start: that
+ * store's create() could delete the shared identity.
  *
  * - The migration failed but moved the identity back: the app's own storage, as before; the next
  *   launch tries again.
@@ -174,20 +175,30 @@ private fun appStorage(): AppStorage {
     val sharedDir = sharedStateDir()
     val group = sharedKeychainGroup()
     val defaults = NSUserDefaults.standardUserDefaults
-    if (sharedDir == null || group == null) {
-        nwLog("shared storage unavailable (App Group dir: $sharedDir, keychain group: $group); using the app's own")
-        val notice = if (defaults.boolForKey(MIGRATED_KEY)) {
-            nwLog("WARNING: this app's pairings and settings were moved to the shared storage, which is unavailable now")
-            "Mersal's shared storage is unavailable, so your pairings and settings are not shown. Reinstalling may fix it."
-        } else {
-            null
+    val usedSharedBefore = defaults.boolForKey(MIGRATED_KEY) || (sharedDir != null && isStorageReady(sharedDir))
+    when (storagePlan(sharedAvailable = sharedDir != null && group != null, usedSharedBefore = usedSharedBefore)) {
+        StoragePlan.Shared -> Unit
+        StoragePlan.Own -> {
+            nwLog("shared storage unavailable (App Group dir: $sharedDir, keychain group: $group); using the app's own")
+            return AppStorage(oldDir, oldStore)
         }
-        return AppStorage(oldDir, oldStore, notice = notice)
+        StoragePlan.Refuse -> {
+            nwLog("WARNING: shared storage unavailable (App Group dir: $sharedDir, keychain group: $group) after the app used it")
+            return AppStorage(
+                oldDir, oldStore,
+                "Its shared storage, which holds this device's identity and pairings, is unavailable. Reinstalling may fix it.",
+            )
+        }
     }
+    if (sharedDir == null || group == null) error("unreachable: storagePlan said Shared")
     val sharedStore = KeychainKeyStore(accessGroup = group)
     return try {
         nwLog("storage migration to $group: ${migrateToShared(oldDir, sharedDir, oldStore, sharedStore)}")
         defaults.setBool(true, MIGRATED_KEY)
+        // Only now may the share extension load the shared identity and pairings.
+        if (!isStorageReady(sharedDir) && !markStorageReady(sharedDir)) {
+            nwLog("could not write the storage-ready flag; the share extension will ask to open Mersal")
+        }
         AppStorage(sharedDir, sharedStore)
     } catch (e: MigrationException) {
         nwLog("storage migration to $group failed: ${e.message}")
