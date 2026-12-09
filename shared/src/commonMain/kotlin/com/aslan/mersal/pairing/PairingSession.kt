@@ -1,6 +1,7 @@
 package com.aslan.mersal.pairing
 
 import com.aslan.mersal.platform.secureRandomBytes
+import com.aslan.mersal.protocol.AwaitingUserDecision
 import com.aslan.mersal.protocol.Fingerprint
 import com.aslan.mersal.protocol.Frame
 import com.aslan.mersal.protocol.FrameChannel
@@ -120,7 +121,8 @@ object PairingSession {
         askUser: suspend () -> Boolean,
     ): PairingResult = coroutineScope {
         // null = peer accepted; otherwise the reason the session failed.
-        val peerAnswer = async {
+        // Waits on both users' decisions, so the transport allows it the long timeout.
+        val peerAnswer = async(AwaitingUserDecision) {
             try {
                 if (readPeerConfirm(ch)) null else SessionAbort("peer_rejected")
             } catch (e: SessionAbort) {

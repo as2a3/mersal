@@ -1,5 +1,6 @@
 package com.aslan.mersal.platform
 
+import com.aslan.mersal.protocol.AwaitingUserDecision
 import com.aslan.mersal.protocol.Fingerprint
 import com.aslan.mersal.protocol.Frame
 import com.aslan.mersal.protocol.FrameType
@@ -13,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -20,6 +23,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.Socket
 import java.nio.file.Files
 import java.security.interfaces.ECPublicKey
@@ -35,6 +40,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class TlsTransportTest {
     private val password = "test-password".toCharArray()
@@ -106,6 +113,67 @@ class TlsTransportTest {
             client.close()
             client.close() // idempotent
             assertNull(received.await())
+        }
+    }
+
+    @Test
+    fun connectionCapRejectsExcess() = withTimeoutBlocking {
+        val cases = listOf(
+            ConnectionLimits(maxConnections = 32, maxConnectionsPerHost = 2) to 2, // Per-IP cap.
+            ConnectionLimits(maxConnections = 3, maxConnectionsPerHost = 4) to 3, // Total cap.
+        )
+        for ((limits, admitted) in cases) {
+            val release = CompletableDeferred<Unit>()
+            val served = Channel<Unit>(Channel.UNLIMITED)
+            TlsTransport(identity("a"), limits = limits).listen { served.send(Unit); release.await() }.use { listener ->
+                val client = TlsTransport(identity("b"))
+                val held = List(admitted) { client.connect("127.0.0.1", listener.port) }
+                repeat(admitted) { served.receive() }
+
+                // The next one is closed on accept, so its handshake fails and no handler runs.
+                assertFailsWith<IOException>("over $limits") { client.connect("127.0.0.1", listener.port).close() }
+                assertTrue(served.tryReceive().isFailure)
+
+                // Once the held connections end, their slots are free again.
+                release.complete(Unit)
+                held.forEach { it.close() }
+                var admittedAgain = false
+                repeat(50) {
+                    if (admittedAgain) return@repeat
+                    try {
+                        client.connect("127.0.0.1", listener.port).use { served.receive() }
+                        admittedAgain = true
+                    } catch (e: IOException) {
+                        delay(100) // Slots are released as the handlers finish.
+                    }
+                }
+                assertTrue(admittedAgain, "a slot frees up after $limits")
+            }
+        }
+    }
+
+    @Test
+    fun idleReceiveTimesOutUnlessAwaitingUserDecision() = withTimeoutBlocking {
+        val limits = ConnectionLimits(idleTimeout = 500.milliseconds, decisionTimeout = 5.seconds)
+        val idleResult = CompletableDeferred<Throwable?>()
+        val decisionFrame = CompletableDeferred<Frame?>()
+        val hello = jsonFrame(FrameType.HELLO, Hello(deviceId = "b", deviceName = "B", platform = "desktop", intent = Intent.pair))
+        TlsTransport(identity("a"), limits = limits).listen { conn ->
+            idleResult.complete(runCatching { conn.receive() }.exceptionOrNull())
+        }.use { listener ->
+            TlsTransport(identity("b")).connect("127.0.0.1", listener.port).use {
+                // Silent client: the server's receive gives up after the idle timeout.
+                assertIs<SocketTimeoutException>(idleResult.await())
+            }
+        }
+        TlsTransport(identity("a"), limits = limits).listen { conn ->
+            decisionFrame.complete(withContext(AwaitingUserDecision) { conn.receive() })
+        }.use { listener ->
+            TlsTransport(identity("b")).connect("127.0.0.1", listener.port).use { client ->
+                delay(1_500) // Longer than the idle timeout, within the decision timeout.
+                client.send(hello)
+                assertEquals(hello, decisionFrame.await())
+            }
         }
     }
 

@@ -7,6 +7,7 @@ import com.aslan.mersal.discovery.upsert
 import com.aslan.mersal.pairing.LocalInfo
 import com.aslan.mersal.pairing.PairingResult
 import com.aslan.mersal.pairing.PairingSession
+import com.aslan.mersal.platform.ConnectionLimits
 import com.aslan.mersal.platform.DeviceIdentity
 import com.aslan.mersal.platform.FileTextStorage
 import com.aslan.mersal.platform.Listener
@@ -66,6 +67,7 @@ internal class NodeCore(val identity: DeviceIdentity, val transport: TlsTranspor
  * `settings.json` under [dataDir]; received files go to [saveDir].
  *
  * All work runs in a child of [scope] on [Dispatchers.IO]. A node is started once; [stop] is final.
+ * [limits] bound idle peers and concurrent incoming connections.
  */
 class MersalNode(
     private val dataDir: File,
@@ -74,6 +76,7 @@ class MersalNode(
     private val defaultName: String,
     private val discovery: Discovery,
     scope: CoroutineScope,
+    private val limits: ConnectionLimits = ConnectionLimits(),
 ) : NodeController {
     private val job = SupervisorJob(scope.coroutineContext[Job])
     private val scope = CoroutineScope(scope.coroutineContext + job + Dispatchers.IO)
@@ -142,7 +145,7 @@ class MersalNode(
             val identity = DeviceIdentity.loadOrCreate(File(dataDir, "identity.p12"), IDENTITY_PASSWORD)
             val trust = TrustStore(FileTextStorage(File(dataDir, "trust.json")))
             loadSettings()
-            val c = NodeCore(identity, TlsTransport(identity), trust)
+            val c = NodeCore(identity, TlsTransport(identity, limits = limits), trust)
             listener = c.transport.listen(0) { conn -> incoming.handle(c, conn) }
             c
         }

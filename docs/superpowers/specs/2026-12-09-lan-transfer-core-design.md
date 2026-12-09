@@ -32,6 +32,11 @@ entry points, tray/menu-bar polish and clipboard sync come later.
 - TLS 1.3 over TCP with mutual auth. Both sides present their self-signed certificate.
 - The TLS layer accepts any certificate. Trust is enforced at the application layer
   with the peer fingerprint and the trust store.
+- Each send or receive must complete within 60 s, or the connection is dropped
+  ("disconnected"). A receive that runs while a user decides (the pairing confirmation,
+  an incoming offer, or the sender waiting for ACCEPT/REJECT) may wait up to 10 minutes.
+- At most 32 incoming connections are served at once, and at most 4 per remote IP.
+  Excess connections are closed right after accept, before the TLS handshake.
 
 ## Frame format
 

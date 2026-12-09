@@ -2,6 +2,7 @@ package com.aslan.mersal.transfer
 
 import com.aslan.mersal.pairing.LocalInfo
 import com.aslan.mersal.pairing.PROTOCOL_VERSION
+import com.aslan.mersal.protocol.AwaitingUserDecision
 import com.aslan.mersal.protocol.Fingerprint
 import com.aslan.mersal.protocol.Frame
 import com.aslan.mersal.protocol.FrameChannel
@@ -29,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 import kotlinx.io.Source
 import org.kotlincrypto.hash.sha2.SHA256
 
@@ -73,7 +75,8 @@ object TransferSession {
             checkHello(reply.decodeOrAbort())
 
             ch.sendOrAbort(jsonFrame(FrameType.OFFER, offer))
-            val answer = ch.receiveOrAbort(PEER_CODES)
+            // The receiver's user may be deciding, so the transport allows the long timeout.
+            val answer = withContext(AwaitingUserDecision) { ch.receiveOrAbort(PEER_CODES) }
             when (answer.type) {
                 FrameType.ACCEPT -> Unit
                 FrameType.REJECT -> return@guarded TransferResult.Rejected(answer.decodeOrAbort<Reject>().reason)
@@ -153,7 +156,8 @@ object TransferSession {
         offer: Offer,
         ask: suspend (Hello, Offer) -> Boolean,
     ): Frame? = coroutineScope {
-        val peerFrame = async {
+        // Waits on the local user's decision, so the transport allows it the long timeout.
+        val peerFrame = async(AwaitingUserDecision) {
             try {
                 Result.success(ch.receiveOrAbort(PEER_CODES))
             } catch (e: SessionAbort) {

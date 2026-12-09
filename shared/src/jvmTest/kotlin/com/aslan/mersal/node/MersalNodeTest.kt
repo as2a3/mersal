@@ -6,6 +6,7 @@ import com.aslan.mersal.discovery.PeerEndpoint
 import com.aslan.mersal.pairing.LocalInfo
 import com.aslan.mersal.pairing.PairingResult
 import com.aslan.mersal.pairing.PairingSession
+import com.aslan.mersal.platform.ConnectionLimits
 import com.aslan.mersal.platform.DeviceIdentity
 import com.aslan.mersal.platform.TlsTransport
 import com.aslan.mersal.platform.outgoingFile
@@ -13,6 +14,9 @@ import com.aslan.mersal.platform.secureRandomBytes
 import com.aslan.mersal.protocol.ErrorMsg
 import com.aslan.mersal.protocol.Frame
 import com.aslan.mersal.protocol.FrameType
+import com.aslan.mersal.protocol.Hello
+import com.aslan.mersal.protocol.Intent
+import com.aslan.mersal.protocol.jsonFrame
 import com.aslan.mersal.protocol.decode
 import com.aslan.mersal.transfer.OutgoingItem
 import com.aslan.mersal.transfer.ReceivePolicy
@@ -42,6 +46,7 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.nio.file.Files
 import java.security.KeyPairGenerator
@@ -57,6 +62,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 private const val TIMEOUT_MS = 30_000L
 
@@ -98,10 +104,14 @@ class MersalNodeTest {
         }
     }
 
-    private inner class TestNode(val name: String, dataDir: File = File(root, "$name-data")) {
+    private inner class TestNode(
+        val name: String,
+        dataDir: File = File(root, "$name-data"),
+        limits: ConnectionLimits = ConnectionLimits(),
+    ) {
         val saveDir = File(root, "$name-save")
         val discovery = StubDiscovery()
-        val node = MersalNode(dataDir, saveDir, "test", name, discovery, scope)
+        val node = MersalNode(dataDir, saveDir, "test", name, discovery, scope, limits)
         val events = MutableStateFlow<List<NodeEvent>>(emptyList())
 
         init {
@@ -393,6 +403,44 @@ class MersalNodeTest {
         assertEquals("S".repeat(64), prompt.peerName)
         prompt.respond(false)
         assertEquals(TransferResult.Rejected("declined"), result.await())
+    }
+
+    @Test
+    fun silentPeerAfterHelloIsDroppedAfterIdleTimeout() = blocking {
+        val b = TestNode("B", limits = ConnectionLimits(idleTimeout = 1.seconds)).start()
+        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+        TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
+            conn.send(jsonFrame(FrameType.HELLO, Hello(1, other.deviceId, "Silent", "test", Intent.transfer)))
+            assertEquals(FrameType.HELLO, conn.receive()?.type)
+            val started = System.nanoTime()
+            // Never send the OFFER: B must give up and close the connection.
+            val ended = try {
+                conn.receive()
+            } catch (e: IOException) {
+                null
+            }
+            assertNull(ended)
+            val waitedMs = (System.nanoTime() - started) / 1_000_000
+            assertTrue(waitedMs in 500..10_000, "dropped after $waitedMs ms")
+        }
+        assertTrue("disconnected" in b.awaitEvent<NodeEvent.Error>().message)
+    }
+
+    @Test
+    fun userDecisionIsNotCutByIdleTimeout() = blocking {
+        val short = ConnectionLimits(idleTimeout = 1.seconds)
+        val b = TestNode("B", limits = short).start()
+        val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
+        val result = scope.async {
+            TlsTransport(other, limits = short).connect("127.0.0.1", b.node.port).use { conn ->
+                TransferSession.send(conn, LocalInfo(other.deviceId, "Stranger", "test"), listOf(OutgoingItem.Text("hey")), "t1")
+            }
+        }
+        val prompt = b.node.incomingPrompt.awaitValue { it }
+        delay(2_500) // The user takes longer than the idle timeout on both ends.
+        prompt.respond(true)
+        assertEquals(TransferResult.Sent(1), result.await())
+        assertEquals(ReceivedItem.Text("hey"), b.awaitEvent<NodeEvent.Received>().item)
     }
 
     @Test
