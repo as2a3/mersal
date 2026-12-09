@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +50,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -76,7 +78,11 @@ class MersalNodeTest {
             advert = self
         }
 
+        @Volatile
+        var stopDelayMs = 0L
+
         override suspend fun stop() {
+            delay(stopDelayMs)
             advert = null
         }
     }
@@ -106,8 +112,14 @@ class MersalNodeTest {
             node.pairingPrompt.filterNotNull().collect { it.respond(answer) }
         }
 
+        /** Waits for an [E] matching [pred]; fails at once (with all events) on an unexpected Error. */
         suspend inline fun <reified E : NodeEvent> awaitEvent(crossinline pred: (E) -> Boolean = { true }): E =
-            events.awaitValue { list -> list.filterIsInstance<E>().firstOrNull(pred) }
+            events.awaitValue { list ->
+                if (E::class != NodeEvent.Error::class && list.any { it is NodeEvent.Error }) {
+                    throw AssertionError("Unexpected error on $name; ${eventDump()}")
+                }
+                list.filterIsInstance<E>().firstOrNull(pred)
+            }
 
         fun meet(other: TestNode) {
             node.addManualPeer(other.endpoint())
@@ -115,12 +127,15 @@ class MersalNodeTest {
         }
     }
 
+    private fun eventDump(): String = "events: " + nodes.joinToString { "${it.name}=${it.events.value}" }
+
     private suspend fun <T, R : Any> Flow<T>.awaitValue(pick: (T) -> R?): R =
         withTimeoutOrNull(TIMEOUT_MS) { map(pick).filterNotNull().first() }
-            ?: throw AssertionError("Timed out; events: " + nodes.joinToString { "${it.name}=${it.events.value}" })
+            ?: throw AssertionError("Timed out; ${eventDump()}")
 
     private suspend fun <T> StateFlow<T>.awaitTrue(pred: (T) -> Boolean): T =
-        withTimeout(TIMEOUT_MS) { first(pred) }
+        (withTimeoutOrNull(TIMEOUT_MS) { Result.success(first(pred)) }
+            ?: throw AssertionError("Timed out; last value $value; ${eventDump()}")).getOrThrow()
 
     private suspend fun pair(a: TestNode, b: TestNode) {
         a.meet(b)
@@ -288,10 +303,9 @@ class MersalNodeTest {
         val b = TestNode("B").start()
         val other = DeviceIdentity.loadOrCreate(File(root, "other.p12"), "pw".toCharArray())
         val stranger = LocalInfo(other.deviceId, "Stranger", "test")
-        val result = scope.launch {
+        val result = scope.async {
             TlsTransport(other).connect("127.0.0.1", b.node.port).use { conn ->
-                val r = TransferSession.send(conn, stranger, listOf(OutgoingItem.Text("hey")), "t1")
-                assertEquals(TransferResult.Sent(1), r)
+                TransferSession.send(conn, stranger, listOf(OutgoingItem.Text("hey")), "t1")
             }
         }
         val prompt = b.node.incomingPrompt.awaitValue { it }
@@ -301,7 +315,30 @@ class MersalNodeTest {
         val received = b.awaitEvent<NodeEvent.Received>()
         assertEquals(NodeEvent.Received("Stranger", ReceivedItem.Text("hey")), received)
         b.node.incomingPrompt.awaitTrue { it == null }
-        result.join()
+        assertEquals(TransferResult.Sent(1), result.await())
+    }
+
+    @Test
+    fun settingsWithoutNameKeepPolicyAndUseDefaultName() = blocking {
+        val dataDir = File(root, "S-data").apply { mkdirs() }
+        File(dataDir, "settings.json").writeText("""{"policy":"ONLY_MY_DEVICES"}""")
+        val s = TestNode("S", dataDir).start()
+        assertEquals("S", s.node.localName.value)
+        assertEquals(ReceivePolicy.ONLY_MY_DEVICES, s.node.policy.value)
+    }
+
+    @Test
+    fun readvertiseQueuedBehindStopDoesNotAdvertiseAndStartTwiceFails() = blocking {
+        val a = TestNode("A").start()
+        assertFailsWith<IllegalStateException> { a.node.start() }
+        a.discovery.stopDelayMs = 300
+        val stopping = scope.async { a.node.stop() }
+        delay(100) // stop() now holds the discovery lock.
+        a.discovery.stopDelayMs = 0
+        a.node.setName("Later") // Its re-advertise queues behind stop().
+        stopping.await()
+        delay(300)
+        assertNull(a.discovery.advert)
     }
 
     /** A fresh EC identity whose self-signed certificate has CN=[cn]. */

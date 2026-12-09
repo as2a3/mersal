@@ -3,11 +3,14 @@ package com.aslan.mersal.platform
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FileStorageTest {
     private val root: File = Files.createTempDirectory("mersal-storage").toFile()
@@ -48,6 +51,24 @@ class FileStorageTest {
         assertEquals(File(dir, "a (1).txt").absolutePath, path)
         assertEquals("old", File(dir, "a.txt").readText())
         assertEquals("new", File(path).readText())
+    }
+
+    @Test
+    fun commitSkipsADanglingSymlinkWithTheSameName() {
+        val dir = File(root, "save").apply { mkdirs() }
+        Files.createSymbolicLink(File(dir, "a.txt").toPath(), File(root, "missing/target").toPath())
+        val sink = DirectoryFileSink(dir)
+        sink.openTemp(".t-0.part").use { it.write("new".encodeToByteArray()) }
+        val path = Executors.newSingleThreadExecutor().let { pool ->
+            try {
+                pool.submit<String> { sink.commit(".t-0.part", "a.txt") }.get(10, TimeUnit.SECONDS)
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+        assertEquals(File(dir, "a (1).txt").absolutePath, path)
+        assertEquals("new", File(path).readText())
+        assertTrue(Files.isSymbolicLink(File(dir, "a.txt").toPath()))
     }
 
     @Test

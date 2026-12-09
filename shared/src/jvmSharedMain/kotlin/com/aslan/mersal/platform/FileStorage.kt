@@ -14,6 +14,7 @@ import java.net.URLConnection
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -57,7 +58,8 @@ class DirectoryFileSink(dir: File) : FileSink {
     private val dir: File = dir.absoluteFile
     private val temps = ConcurrentHashMap<String, File>()
 
-    override fun exists(name: String): Boolean = File(dir, name).exists()
+    /** True for anything at [name], including a dangling symlink (which File.exists() misses). */
+    override fun exists(name: String): Boolean = Files.exists(File(dir, name).toPath(), LinkOption.NOFOLLOW_LINKS)
 
     override fun openTemp(name: String): Sink {
         dir.mkdirs()
@@ -83,16 +85,22 @@ class DirectoryFileSink(dir: File) : FileSink {
         val temp = temps.remove(tempName) ?: throw IOException("No open temp file $tempName")
         try {
             val canonicalDir = dir.canonicalFile
+            val tried = HashSet<String>()
             var name = finalName
-            while (true) {
+            fun nextName() {
+                tried += name
+                name = FileNames.unique(finalName) { it in tried || exists(it) }
+            }
+            repeat(MAX_COMMIT_ATTEMPTS) {
                 val target = File(dir, name)
+                // Taken (a symlink, even a dangling one, counts): don't let it steer the checks below.
+                if (exists(name)) return@repeat nextName()
                 // Defense in depth: names are sanitized, but never write outside the save folder.
                 if (target.canonicalFile.parentFile != canonicalDir) throw IOException("Unsafe file name: $name")
                 try {
                     Files.createFile(target.toPath())
                 } catch (e: FileAlreadyExistsException) {
-                    name = FileNames.unique(finalName, ::exists)
-                    continue
+                    return@repeat nextName() // Created after the check above.
                 }
                 try {
                     replace(temp, target)
@@ -102,6 +110,7 @@ class DirectoryFileSink(dir: File) : FileSink {
                 }
                 return target.absolutePath
             }
+            throw IOException("No free file name for $finalName after $MAX_COMMIT_ATTEMPTS attempts")
         } finally {
             temp.delete() // No-op once moved.
         }
@@ -109,6 +118,10 @@ class DirectoryFileSink(dir: File) : FileSink {
 
     override fun discard(tempName: String) {
         temps.remove(tempName)?.delete()
+    }
+
+    private companion object {
+        const val MAX_COMMIT_ATTEMPTS = 10_000
     }
 }
 

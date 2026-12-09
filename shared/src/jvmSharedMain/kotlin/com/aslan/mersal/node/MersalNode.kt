@@ -45,13 +45,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Fixed PKCS12 password (ruling R3). Keychain/Keystore-backed protection comes in a later phase. */
 private val IDENTITY_PASSWORD = "mersal-identity-v1".toCharArray()
 private const val MAX_NAME_LENGTH = 64
 
+/** A missing or blank name falls back to the default name; a missing policy to ASK. */
 @Serializable
-private data class Settings(val name: String, val policy: ReceivePolicy = ReceivePolicy.ASK)
+private data class Settings(val name: String? = null, val policy: ReceivePolicy = ReceivePolicy.ASK)
 
 /** What [start] loads; immutable afterwards. */
 internal class NodeCore(val identity: DeviceIdentity, val transport: TlsTransport, val trust: TrustStore)
@@ -73,6 +75,14 @@ class MersalNode(
 ) : NodeController {
     private val job = SupervisorJob(scope.coroutineContext[Job])
     private val scope = CoroutineScope(scope.coroutineContext + job + Dispatchers.IO)
+
+    /** Parent of pending settings/trust writes, which [stop] lets finish before cancelling. */
+    private val persistJob = SupervisorJob(job)
+    private val persistScope = CoroutineScope(this.scope.coroutineContext + persistJob)
+    private val startCalled = AtomicBoolean(false)
+
+    /** Set under [discoveryLock] by [stop]; nothing is advertised afterwards. */
+    private var stopped = false
 
     @Volatile
     private var core: NodeCore? = null
@@ -122,10 +132,10 @@ class MersalNode(
 
     /**
      * Loads identity, trust and settings, starts listening on an ephemeral port and starts
-     * advertising. Throws if called twice.
+     * advertising. Throws if called twice (also concurrently).
      */
     suspend fun start() {
-        check(core == null) { "MersalNode already started" }
+        check(startCalled.compareAndSet(false, true)) { "MersalNode already started" }
         val started = withContext(Dispatchers.IO) {
             val identity = DeviceIdentity.loadOrCreate(File(dataDir, "identity.p12"), IDENTITY_PASSWORD)
             val trust = TrustStore(FileTextStorage(File(dataDir, "trust.json")))
@@ -138,19 +148,27 @@ class MersalNode(
         trusted.value = started.trust.peers.value
         scope.launch { started.trust.peers.collect { trusted.value = it } }
         selfId.value = started.identity.deviceId
-        discoveryLock.withLock { discovery.start(advert(started)) }
+        discoveryLock.withLock { if (!stopped) discovery.start(advert(started)) }
     }
 
-    /** Stops advertising, closes the listener (ending incoming sessions) and cancels all work. */
+    /**
+     * Stops advertising, closes the listener (ending incoming sessions), lets pending settings
+     * writes finish and cancels all other work.
+     */
     suspend fun stop() {
         try {
-            discoveryLock.withLock { discovery.stop() }
+            discoveryLock.withLock {
+                stopped = true
+                discovery.stop()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             // Best effort; keep shutting down.
         }
         listener?.close()
+        persistJob.complete()
+        persistJob.join()
         job.cancelAndJoin()
     }
 
@@ -165,26 +183,46 @@ class MersalNode(
 
     override fun setPolicy(p: ReceivePolicy) {
         _policy.value = p
-        saveSettings()
+        persist("settings") { saveSettings() }
     }
 
-    /** Persists [name] (trimmed, at most 64 chars; blank is ignored) and re-advertises. */
+    /** Updates [localName] (trimmed, at most 64 chars; blank is ignored), persists and re-advertises. */
     override fun setName(name: String) {
         val clean = name.trim().take(MAX_NAME_LENGTH)
         if (clean.isEmpty()) return
         _localName.value = clean
-        saveSettings()
+        persist("settings") { saveSettings() }
         val c = core ?: return
         scope.launch {
-            discoveryLock.withLock {
-                discovery.stop()
-                discovery.start(advert(c))
+            try {
+                discoveryLock.withLock {
+                    if (stopped) return@withLock
+                    discovery.stop()
+                    discovery.start(advert(c))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emit(NodeEvent.Error("could not advertise: ${e.message ?: e}"))
             }
         }
     }
 
     override fun unpair(deviceId: String) {
-        core?.trust?.remove(deviceId)
+        val c = core ?: return
+        trusted.update { list -> list.filterNot { it.deviceId == deviceId } } // Immediate; the store follows.
+        persist("trust") { c.trust.remove(deviceId) }
+    }
+
+    /** Runs a disk write on the node scope (IO); failures are reported as [NodeEvent.Error]. */
+    private fun persist(what: String, write: () -> Unit) {
+        persistScope.launch {
+            try {
+                write()
+            } catch (e: Exception) {
+                emit(NodeEvent.Error("could not save $what: ${e.message ?: e}"))
+            }
+        }
     }
 
     // --- Outgoing ---
@@ -269,7 +307,11 @@ class MersalNode(
         when (result) {
             is PairingResult.Paired -> {
                 if (result.peer.deviceId != expectedId) return emit(NodeEvent.Error("device id mismatch"))
-                core.trust.add(result.peer)
+                try {
+                    core.trust.add(result.peer)
+                } catch (e: Exception) {
+                    return emit(NodeEvent.Error("could not save pairing with ${result.peer.name}: ${e.message ?: e}"))
+                }
                 emit(NodeEvent.Paired(result.peer.name))
             }
             is PairingResult.Failed ->
@@ -306,7 +348,7 @@ class MersalNode(
         } catch (e: IllegalArgumentException) {
             return
         }
-        settings.name.trim().take(MAX_NAME_LENGTH).takeIf { it.isNotEmpty() }?.let { _localName.value = it }
+        settings.name?.trim()?.take(MAX_NAME_LENGTH)?.takeIf { it.isNotEmpty() }?.let { _localName.value = it }
         _policy.value = settings.policy
     }
 
