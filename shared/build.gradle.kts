@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -18,6 +19,38 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "Shared"
             isStatic = true
+        }
+    }
+    // The simulator only grants Keychain access to a test binary that embeds a
+    // keychain-access-groups entitlement (__TEXT,__entitlements, as Xcode does for simulator
+    // builds) AND carries a real ad-hoc signature (the linker's signature is not enough).
+    // Without these, Keychain calls fail with -34018 / -25291.
+    iosSimulatorArm64().binaries.getTest("debug").apply {
+        val entitlements = file("iosTest.entitlements")
+        linkerOpts("-sectcreate", "__TEXT", "__entitlements", entitlements.absolutePath)
+        linkTaskProvider.configure {
+            inputs.file(entitlements)
+            val binary = outputFile
+            doLast {
+                val process = ProcessBuilder("codesign", "--force", "--sign", "-", binary.get().absolutePath)
+                    .redirectErrorStream(true)
+                    .start()
+                val output = process.inputStream.bufferedReader().readText()
+                check(process.waitFor() == 0) { "codesign failed for ${binary.get()}: $output" }
+            }
+        }
+    }
+    // `simctl spawn --standalone` (the default) gives the process no Keychain (-25291), so spawn
+    // into the regular simulator instance instead, booting it first if needed.
+    tasks.withType<KotlinNativeSimulatorTest>().configureEach {
+        standalone.set(false)
+        val simulator = device
+        doFirst {
+            val process = ProcessBuilder("xcrun", "simctl", "bootstatus", simulator.get(), "-b")
+                .redirectErrorStream(true)
+                .start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) { "Could not boot simulator ${simulator.get()}: $output" }
         }
     }
     jvm()
