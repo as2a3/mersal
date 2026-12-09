@@ -1,14 +1,56 @@
 package com.aslan.mersal
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import com.aslan.mersal.node.NodeController
+import com.aslan.mersal.platform.PlatformActions
+import com.aslan.mersal.ui.HomeScreen
+import com.aslan.mersal.ui.IncomingDialog
+import com.aslan.mersal.ui.MersalViewModel
+import com.aslan.mersal.ui.PairingDialog
+import com.aslan.mersal.ui.SettingsScreen
 
 @Composable
-@Preview
-fun App() {
+fun App(controller: NodeController, actions: PlatformActions) {
+    val scope = rememberCoroutineScope()
+    val vm = remember(controller, actions) { MersalViewModel(controller, actions, scope) }
+    var settings by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val message by vm.messages.collectAsState()
+    val pairing by controller.pairingPrompt.collectAsState()
+    val incoming by controller.incomingPrompt.collectAsState()
+
+    LaunchedEffect(message) {
+        message?.let {
+            snackbar.showSnackbar(it)
+            vm.dismissMessage()
+        }
+    }
+
     MaterialTheme {
-        Text("Mersal")
+        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
+            Box(Modifier.padding(inner)) {
+                if (settings) {
+                    SettingsScreen(controller, onBack = { settings = false })
+                } else {
+                    HomeScreen(vm, onOpenSettings = { settings = true })
+                }
+            }
+        }
+        pairing?.let { PairingDialog(it) }
+        incoming?.let { IncomingDialog(it) }
     }
 }

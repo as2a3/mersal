@@ -11,6 +11,7 @@ dependencies {
 
     implementation(libs.compose.ui)
     implementation(libs.kotlinx.coroutinesSwing)
+    implementation(libs.kotlinx.coroutinesCore)
 
     implementation(libs.compose.uiToolingPreview)
 }

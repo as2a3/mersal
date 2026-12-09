@@ -1,0 +1,119 @@
+package com.aslan.mersal.ui
+
+import com.aslan.mersal.node.IncomingPrompt
+import com.aslan.mersal.node.NearbyDevice
+import com.aslan.mersal.node.NodeController
+import com.aslan.mersal.node.NodeEvent
+import com.aslan.mersal.node.PairingPrompt
+import com.aslan.mersal.platform.PlatformActions
+import com.aslan.mersal.transfer.OutgoingItem
+import com.aslan.mersal.transfer.ReceivePolicy
+import com.aslan.mersal.transfer.ReceivedItem
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private class FakeController : NodeController {
+    override val localName = MutableStateFlow("me")
+    override val nearby: StateFlow<List<NearbyDevice>> = MutableStateFlow(emptyList())
+    override val pairingPrompt: StateFlow<PairingPrompt?> = MutableStateFlow(null)
+    override val incomingPrompt: StateFlow<IncomingPrompt?> = MutableStateFlow(null)
+    override val events = MutableSharedFlow<NodeEvent>(extraBufferCapacity = 100)
+    override val policy: StateFlow<ReceivePolicy> = MutableStateFlow(ReceivePolicy.ASK)
+    val sent = mutableListOf<Pair<String, List<OutgoingItem>>>()
+
+    override fun pair(deviceId: String) = Unit
+    override fun send(deviceId: String, items: List<OutgoingItem>) { sent += deviceId to items }
+    override fun setPolicy(p: ReceivePolicy) = Unit
+    override fun setName(name: String) = Unit
+    override fun unpair(deviceId: String) = Unit
+}
+
+private class RecordingActions : PlatformActions {
+    val copied = mutableListOf<String>()
+    val links = mutableListOf<String>()
+    override fun pickFiles(onPicked: (List<OutgoingItem>) -> Unit) = Unit
+    override fun copyToClipboard(text: String) { copied += text }
+    override fun openLink(url: String) { links += url }
+    override fun openFile(path: String) = Unit
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MersalViewModelTest {
+    private fun TestScope.setup(): Triple<FakeController, RecordingActions, MersalViewModel> {
+        val c = FakeController()
+        val a = RecordingActions()
+        return Triple(c, a, MersalViewModel(c, a, backgroundScope))
+    }
+
+    @Test
+    fun receivedTextIsCopiedNotOpened() = runTest(UnconfinedTestDispatcher()) {
+        val (c, a, vm) = setup()
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("hi")))
+        assertEquals(listOf("hi"), a.copied)
+        assertTrue(a.links.isEmpty())
+        assertEquals(listOf<ReceivedItem>(ReceivedItem.Text("hi")), vm.received.value)
+    }
+
+    @Test
+    fun receivedLinkIsNotOpenedAutomatically() = runTest(UnconfinedTestDispatcher()) {
+        val (c, a, vm) = setup()
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Link("https://a.b")))
+        assertTrue(a.links.isEmpty())
+        assertTrue(a.copied.isEmpty())
+        assertEquals(1, vm.received.value.size)
+    }
+
+    @Test
+    fun sendTextDetectsLinks() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        vm.sendText("d", "  https://a.b/c ")
+        vm.sendText("d", "hello")
+        vm.sendText("d", "see https://a.b/c")
+        vm.sendText("d", "   ")
+        assertEquals(
+            listOf<List<OutgoingItem>>(
+                listOf(OutgoingItem.Link("https://a.b/c")),
+                listOf(OutgoingItem.Text("hello")),
+                listOf(OutgoingItem.Text("see https://a.b/c")),
+            ),
+            c.sent.map { it.second },
+        )
+    }
+
+    @Test
+    fun sendTextRefusesOversizedText() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        vm.sendText("d", "a".repeat(MAX_TEXT_CHARS + 1))
+        assertTrue(c.sent.isEmpty())
+        assertTrue(vm.messages.value != null)
+        vm.dismissMessage()
+        assertNull(vm.messages.value)
+    }
+
+    @Test
+    fun errorsSurfaceAsMessages() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        c.events.emit(NodeEvent.Error("boom"))
+        assertEquals("boom", vm.messages.value)
+    }
+
+    @Test
+    fun receivedListCapsAt50NewestFirst() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        repeat(60) { c.events.emit(NodeEvent.Received("x", ReceivedItem.Link("https://a.b/$it"))) }
+        val r = vm.received.value
+        assertEquals(50, r.size)
+        assertEquals(ReceivedItem.Link("https://a.b/59"), r.first())
+        assertEquals(ReceivedItem.Link("https://a.b/10"), r.last())
+    }
+}
