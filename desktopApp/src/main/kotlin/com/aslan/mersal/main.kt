@@ -1,12 +1,14 @@
 package com.aslan.mersal
 
+import androidx.compose.material3.Text
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import com.aslan.mersal.discovery.JmDnsDiscovery
 import com.aslan.mersal.node.MersalNode
+import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.platform.outgoingFile
-import com.aslan.mersal.transfer.OutgoingItem
+import com.aslan.mersal.ui.MersalViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,23 +24,19 @@ import java.net.InetAddress
 import java.net.URI
 
 private class DesktopActions : PlatformActions {
-    override fun pickFiles(onPicked: (List<OutgoingItem>) -> Unit) {
-        val dialog = FileDialog(null as Frame?, "Send files", FileDialog.LOAD).apply { isMultipleMode = true }
-        dialog.isVisible = true
-        onPicked(dialog.files.filter { it.isFile }.map { outgoingFile(it) })
-    }
-
     override fun copyToClipboard(text: String) {
         Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
     }
 
-    override fun openLink(url: String) {
-        runCatching { Desktop.getDesktop().browse(URI(url)) }
-    }
+    override fun openLink(url: String) = Desktop.getDesktop().browse(URI(url))
 
-    override fun openFile(path: String) {
-        runCatching { Desktop.getDesktop().open(File(path)) }
-    }
+    override fun openFile(path: String) = Desktop.getDesktop().open(File(path))
+}
+
+private val desktopPicker = FilePicker { onPicked ->
+    val dialog = FileDialog(null as Frame?, "Send files", FileDialog.LOAD).apply { isMultipleMode = true }
+    dialog.isVisible = true
+    onPicked(dialog.files.filter { it.isFile }.map { outgoingFile(it) })
 }
 
 fun main() {
@@ -53,17 +51,29 @@ fun main() {
         discovery = JmDnsDiscovery(),
         scope = scope,
     )
-    runBlocking { node.start() }
-    val actions = DesktopActions()
+    // Created before start() so no event is missed.
+    val vm = MersalViewModel(node, DesktopActions(), scope)
+    val startError = try {
+        runBlocking { node.start() }
+        null
+    } catch (e: Exception) {
+        e.message ?: e::class.simpleName ?: "unknown error"
+    }
     application {
-        Window(
-            onCloseRequest = {
-                runBlocking { withTimeoutOrNull(3000) { node.stop() } }
-                exitApplication()
-            },
-            title = "Mersal",
-        ) {
-            App(node, actions)
+        if (startError != null) {
+            Window(onCloseRequest = ::exitApplication, title = "Mersal") {
+                Text("Mersal could not start: $startError")
+            }
+        } else {
+            Window(
+                onCloseRequest = {
+                    runBlocking { withTimeoutOrNull(3000) { node.stop() } }
+                    exitApplication()
+                },
+                title = "Mersal",
+            ) {
+                App(vm, desktopPicker)
+            }
         }
     }
 }

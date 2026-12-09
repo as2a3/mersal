@@ -41,9 +41,9 @@ private class FakeController : NodeController {
 private class RecordingActions : PlatformActions {
     val copied = mutableListOf<String>()
     val links = mutableListOf<String>()
-    override fun pickFiles(onPicked: (List<OutgoingItem>) -> Unit) = Unit
     override fun copyToClipboard(text: String) { copied += text }
-    override fun openLink(url: String) { links += url }
+    var failOpen = false
+    override fun openLink(url: String) { if (failOpen) error("nope"); links += url }
     override fun openFile(path: String) = Unit
 }
 
@@ -115,5 +115,29 @@ class MersalViewModelTest {
         assertEquals(50, r.size)
         assertEquals(ReceivedItem.Link("https://a.b/59"), r.first())
         assertEquals(ReceivedItem.Link("https://a.b/10"), r.last())
+    }
+
+    @Test
+    fun onlyPlainHttpLinksAreOpenable() = runTest(UnconfinedTestDispatcher()) {
+        val (_, a, vm) = setup()
+        assertTrue(vm.canOpen("https://example.com/a?b=c"))
+        listOf("file:///etc/passwd", "smb://host/share", "intent://x#Intent;end", "https://", "ftp://a.b",
+            "https://a.b/\u202Efdp.exe", "https://a.b/\u0000", "https://a.b/" + "x".repeat(MAX_OPEN_URL)).forEach {
+            assertTrue(!vm.canOpen(it), it)
+            vm.openLink(it)
+        }
+        assertTrue(a.links.isEmpty())
+        assertTrue(vm.messages.value != null)
+        vm.dismissMessage()
+        vm.openLink("https://example.com")
+        assertEquals(listOf("https://example.com"), a.links)
+    }
+
+    @Test
+    fun openFailureIsReported() = runTest(UnconfinedTestDispatcher()) {
+        val (_, a, vm) = setup()
+        a.failOpen = true
+        vm.openLink("https://example.com")
+        assertTrue(vm.messages.value!!.contains("nope"))
     }
 }

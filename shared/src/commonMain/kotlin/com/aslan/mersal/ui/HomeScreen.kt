@@ -21,12 +21,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.aslan.mersal.node.NearbyDevice
+import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.transfer.ReceivePolicy
 import com.aslan.mersal.transfer.ReceivedItem
 import androidx.compose.runtime.collectAsState
 
 @Composable
-fun HomeScreen(vm: MersalViewModel, onOpenSettings: () -> Unit) {
+fun HomeScreen(vm: MersalViewModel, picker: FilePicker, onOpenSettings: () -> Unit) {
     val c = vm.controller
     val name by c.localName.collectAsState()
     val policy by c.policy.collectAsState()
@@ -55,7 +56,7 @@ fun HomeScreen(vm: MersalViewModel, onOpenSettings: () -> Unit) {
                         Text("${displaySafe(d.platform, 20)} · ${if (d.paired) "Paired" else "New"}")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (d.paired) {
-                                Button(onClick = { vm.sendFiles(d.deviceId) }) { Text("Send file") }
+                                Button(onClick = { vm.sendFiles(d.deviceId, picker) }) { Text("Send file") }
                                 Button(onClick = { textTarget = d }) { Text("Send text") }
                                 OutlinedButton(onClick = { c.unpair(d.deviceId) }) { Text("Unpair") }
                             } else {
@@ -85,8 +86,8 @@ private fun ReceivedRow(item: ReceivedItem, vm: MersalViewModel) {
             }
             is ReceivedItem.Text -> Text("Copied: " + displaySafe(item.text, 80))
             is ReceivedItem.Link -> {
-                Text(displaySafe(item.url, 100))
-                TextButton(onClick = { vm.openLink(item.url) }) { Text("Open") }
+                Text(displaySafe(item.url, MAX_OPEN_URL))
+                if (vm.canOpen(item.url)) TextButton(onClick = { vm.openLink(item.url) }) { Text("Open") }
             }
         }
     }

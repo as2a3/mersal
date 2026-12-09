@@ -11,7 +11,13 @@ class DisplaySafeTest {
 
     @Test
     fun truncatesWithEllipsis() {
-        assertEquals("abc…", displaySafe("abcdefgh", 3))
+        assertEquals("abc\u2026", displaySafe("abcdefgh", 4))
         assertEquals("abc", displaySafe("abc", 3))
+    }
+
+    @Test
+    fun neverSplitsSurrogatePairs() {
+        val r = displaySafe("ab\uD83D\uDE00cd", 4)
+        assertEquals("ab\u2026", r)
     }
 }

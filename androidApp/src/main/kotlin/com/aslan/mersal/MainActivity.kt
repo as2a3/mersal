@@ -1,24 +1,37 @@
 package com.aslan.mersal
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.FileProvider
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.tooling.preview.Preview
+import com.aslan.mersal.node.IncomingPrompt
+import com.aslan.mersal.node.NearbyDevice
+import com.aslan.mersal.node.NodeController
+import com.aslan.mersal.node.NodeEvent
+import com.aslan.mersal.node.PairingPrompt
+import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.transfer.OutgoingItem
+import com.aslan.mersal.transfer.ReceivePolicy
+import com.aslan.mersal.ui.MersalViewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.asSource
 import kotlinx.io.buffered
-import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var onPicked: ((List<OutgoingItem>) -> Unit)? = null
+    private lateinit var vm: MersalViewModel
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val cb = onPicked
@@ -26,30 +39,9 @@ class MainActivity : ComponentActivity() {
         cb?.invoke(uris.mapNotNull { toOutgoing(it) })
     }
 
-    private val actions = object : PlatformActions {
-        override fun pickFiles(onPicked: (List<OutgoingItem>) -> Unit) {
-            this@MainActivity.onPicked = onPicked
-            picker.launch(arrayOf("*/*"))
-        }
-
-        override fun copyToClipboard(text: String) {
-            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Mersal", text))
-        }
-
-        override fun openLink(url: String) {
-            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        }
-
-        override fun openFile(path: String) {
-            runCatching {
-                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", File(path))
-                val mime = contentResolver.getType(uri) ?: "*/*"
-                startActivity(
-                    Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                )
-            }
-        }
+    private val filePicker = FilePicker { cb ->
+        onPicked = cb
+        picker.launch(arrayOf("*/*"))
     }
 
     private fun toOutgoing(uri: Uri): OutgoingItem.File? {
@@ -63,9 +55,13 @@ class MainActivity : ComponentActivity() {
                 if (s >= 0 && !c.isNull(s)) size = c.getLong(s)
             }
         }
-        if (size < 0) return null
+        val label = name ?: uri.lastPathSegment ?: "file"
+        if (size < 0) {
+            vm.reportError("Couldn't read size of $label")
+            return null
+        }
         return OutgoingItem.File(
-            name = name ?: uri.lastPathSegment ?: "file",
+            name = label,
             size = size,
             mime = contentResolver.getType(uri) ?: "application/octet-stream",
             open = { contentResolver.openInputStream(uri)!!.asSource().buffered() },
@@ -75,7 +71,38 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val node = (application as MersalApp).node
-        setContent { App(node, actions) }
+        vm = (application as MersalApp).viewModel
+        setContent {
+            App(vm, filePicker) { enabled, onBack -> BackHandler(enabled = enabled, onBack = onBack) }
+        }
     }
+}
+
+private object PreviewController : NodeController {
+    override val localName = MutableStateFlow("Pixel")
+    override val nearby: StateFlow<List<NearbyDevice>> = MutableStateFlow(
+        listOf(NearbyDevice("1", "Laptop", "desktop", true), NearbyDevice("2", "Tablet", "android", false)),
+    )
+    override val pairingPrompt: StateFlow<PairingPrompt?> = MutableStateFlow(null)
+    override val incomingPrompt: StateFlow<IncomingPrompt?> = MutableStateFlow(null)
+    override val events: SharedFlow<NodeEvent> = MutableSharedFlow()
+    override val policy: StateFlow<ReceivePolicy> = MutableStateFlow(ReceivePolicy.ASK)
+
+    override fun pair(deviceId: String) = Unit
+    override fun send(deviceId: String, items: List<OutgoingItem>) = Unit
+    override fun setPolicy(p: ReceivePolicy) = Unit
+    override fun setName(name: String) = Unit
+    override fun unpair(deviceId: String) = Unit
+}
+
+private object PreviewActions : PlatformActions {
+    override fun copyToClipboard(text: String) = Unit
+    override fun openLink(url: String) = Unit
+    override fun openFile(path: String) = Unit
+}
+
+@Preview
+@Composable
+fun AppAndroidPreview() {
+    App(MersalViewModel(PreviewController, PreviewActions, CoroutineScope(Job())), FilePicker { })
 }

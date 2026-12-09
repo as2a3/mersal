@@ -12,11 +12,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.aslan.mersal.node.NodeController
-import com.aslan.mersal.platform.PlatformActions
+import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.ui.HomeScreen
 import com.aslan.mersal.ui.IncomingDialog
 import com.aslan.mersal.ui.MersalViewModel
@@ -24,14 +22,19 @@ import com.aslan.mersal.ui.PairingDialog
 import com.aslan.mersal.ui.SettingsScreen
 
 @Composable
-fun App(controller: NodeController, actions: PlatformActions) {
-    val scope = rememberCoroutineScope()
-    val vm = remember(controller, actions) { MersalViewModel(controller, actions, scope) }
+fun App(
+    vm: MersalViewModel,
+    picker: FilePicker,
+    backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
+) {
+    val controller = vm.controller
     var settings by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val message by vm.messages.collectAsState()
     val pairing by controller.pairingPrompt.collectAsState()
     val incoming by controller.incomingPrompt.collectAsState()
+
+    backHandler(settings) { settings = false }
 
     LaunchedEffect(message) {
         message?.let {
@@ -46,7 +49,7 @@ fun App(controller: NodeController, actions: PlatformActions) {
                 if (settings) {
                     SettingsScreen(controller, onBack = { settings = false })
                 } else {
-                    HomeScreen(vm, onOpenSettings = { settings = true })
+                    HomeScreen(vm, picker, onOpenSettings = { settings = true })
                 }
             }
         }

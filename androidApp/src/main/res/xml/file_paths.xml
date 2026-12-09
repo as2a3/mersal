@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-files-path name="mersal_downloads" path="Download/Mersal/" />
+    <files-path name="mersal_files" path="Mersal/" />
 </paths>
