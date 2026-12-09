@@ -37,6 +37,12 @@ class TlsTransport(
     private val identity: DeviceIdentity,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val limits: ConnectionLimits = ConnectionLimits(),
+    /**
+     * Address the listener binds to; null (production) listens on all interfaces. Tests that
+     * connect over loopback bind to 127.0.0.1: a wildcard listener on port P does not stop another
+     * process from holding 127.0.0.1:P, and connections to 127.0.0.1:P then reach that process.
+     */
+    private val listenHost: InetAddress? = null,
 ) : SecureTransport {
     override val localFingerprint: Fingerprint get() = identity.fingerprint
 
@@ -49,7 +55,7 @@ class TlsTransport(
 
     override suspend fun listen(port: Int, onConnection: suspend (SecureConnection) -> Unit): Listener =
         withContext(dispatcher) {
-            val server = sslContext.serverSocketFactory.createServerSocket(port) as SSLServerSocket
+            val server = sslContext.serverSocketFactory.createServerSocket(port, 0, listenHost) as SSLServerSocket
             server.enabledProtocols = arrayOf(TLS_13)
             server.needClientAuth = true
             TlsListener(server, dispatcher, limits, onConnection).also { it.start() }

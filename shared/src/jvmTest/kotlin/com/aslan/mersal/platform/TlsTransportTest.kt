@@ -24,6 +24,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.Socket
 import java.nio.file.Files
@@ -42,6 +44,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+
+private val LOOPBACK: InetAddress = InetAddress.getByName("127.0.0.1")
 
 class TlsTransportTest {
     private val password = "test-password".toCharArray()
@@ -84,7 +88,7 @@ class TlsTransportTest {
         val serverReceived = CompletableDeferred<Frame?>()
         val serverPeerId = CompletableDeferred<String?>()
         val serverSawAddress = CompletableDeferred<String?>()
-        TlsTransport(a).listen { conn ->
+        loopbackServer(a).listen { conn ->
             serverPeer.complete(conn.peerFingerprint)
             serverSawAddress.complete(conn.remoteAddress)
             serverPeerId.complete(conn.peerDeviceId)
@@ -112,7 +116,7 @@ class TlsTransportTest {
     @Test
     fun serverSeesEofWhenClientCloses() = withTimeoutBlocking {
         val received = CompletableDeferred<Frame?>()
-        TlsTransport(identity("a")).listen { conn -> received.complete(conn.receive()) }.use { listener ->
+        loopbackServer(identity("a")).listen { conn -> received.complete(conn.receive()) }.use { listener ->
             val client = TlsTransport(identity("b")).connect("127.0.0.1", listener.port)
             client.close()
             client.close() // idempotent
@@ -129,7 +133,7 @@ class TlsTransportTest {
         for ((limits, admitted) in cases) {
             val release = CompletableDeferred<Unit>()
             val served = Channel<Unit>(Channel.UNLIMITED)
-            TlsTransport(identity("a"), limits = limits).listen { served.send(Unit); release.await() }.use { listener ->
+            loopbackServer(identity("a"), limits).listen { served.send(Unit); release.await() }.use { listener ->
                 val client = TlsTransport(identity("b"))
                 val held = List(admitted) { client.connect("127.0.0.1", listener.port) }
                 repeat(admitted) { served.receive() }
@@ -162,7 +166,7 @@ class TlsTransportTest {
         val idleResult = CompletableDeferred<Throwable?>()
         val decisionFrame = CompletableDeferred<Frame?>()
         val hello = jsonFrame(FrameType.HELLO, Hello(deviceId = "b", deviceName = "B", platform = "desktop", intent = Intent.pair))
-        TlsTransport(identity("a"), limits = limits).listen { conn ->
+        loopbackServer(identity("a"), limits).listen { conn ->
             idleResult.complete(runCatching { conn.receive() }.exceptionOrNull())
         }.use { listener ->
             TlsTransport(identity("b")).connect("127.0.0.1", listener.port).use {
@@ -170,7 +174,7 @@ class TlsTransportTest {
                 assertIs<SocketTimeoutException>(idleResult.await())
             }
         }
-        TlsTransport(identity("a"), limits = limits).listen { conn ->
+        loopbackServer(identity("a"), limits).listen { conn ->
             decisionFrame.complete(withContext(AwaitingUserDecision) { conn.receive() })
         }.use { listener ->
             TlsTransport(identity("b")).connect("127.0.0.1", listener.port).use { client ->
@@ -184,7 +188,7 @@ class TlsTransportTest {
     @Test
     fun negotiatesTls13() = withTimeoutBlocking {
         val serverProtocol = CompletableDeferred<String>()
-        TlsTransport(identity("a")).listen { conn ->
+        loopbackServer(identity("a")).listen { conn ->
             serverProtocol.complete((conn as SocketFrameChannel).protocol)
         }.use { listener ->
             TlsTransport(identity("b")).connect("127.0.0.1", listener.port).use { client ->
@@ -198,7 +202,7 @@ class TlsTransportTest {
     fun handshakeFailureDoesNotKillListener() = withTimeoutBlocking {
         val b = identity("b")
         val served = CompletableDeferred<Fingerprint>()
-        TlsTransport(identity("a")).listen { conn -> served.complete(conn.peerFingerprint) }.use { listener ->
+        loopbackServer(identity("a")).listen { conn -> served.complete(conn.peerFingerprint) }.use { listener ->
             Socket("127.0.0.1", listener.port).use { raw ->
                 raw.getOutputStream().apply { write("GET / HTTP/1.0\r\n\r\n garbage".toByteArray()); flush() }
                 raw.soTimeout = 5_000
@@ -216,9 +220,26 @@ class TlsTransportTest {
         }
     }
 
+    /**
+     * Server side of the tests here: bound to 127.0.0.1, which the clients dial. A wildcard
+     * listener on port P lets connections to 127.0.0.1:P reach any other process on this machine
+     * holding 127.0.0.1:P (Gradle daemons, the IDE, a concurrently running iOS simulator), and the
+     * TLS client then fails with "Unsupported or unrecognized SSL message".
+     */
+    private fun loopbackServer(identity: DeviceIdentity, limits: ConnectionLimits = ConnectionLimits()) =
+        TlsTransport(identity, limits = limits, listenHost = LOOPBACK)
+
+    @Test
+    fun loopbackListenerRefusesAPortAnotherSocketHoldsOnLoopback(): Unit = withTimeoutBlocking {
+        ServerSocket(0, 0, LOOPBACK).use { foreign ->
+            assertFailsWith<IOException> { loopbackServer(identity("a")).listen(foreign.localPort) { }.close() }
+        }
+        Unit
+    }
+
     @Test
     fun closingListenerStopsAccepting() = withTimeoutBlocking {
-        val listener = TlsTransport(identity("a")).listen { }
+        val listener = loopbackServer(identity("a")).listen { }
         val port = listener.port
         listener.close()
         listener.close()
@@ -235,7 +256,7 @@ class TlsTransportTest {
     fun closingListenerUnblocksActiveHandlers() = withTimeoutBlocking {
         val outcome = CompletableDeferred<String>()
         val started = CompletableDeferred<Unit>()
-        val listener = TlsTransport(identity("a")).listen { conn ->
+        val listener = loopbackServer(identity("a")).listen { conn ->
             started.complete(Unit)
             try {
                 outcome.complete(if (conn.receive() == null) "null" else "frame")
@@ -256,7 +277,7 @@ class TlsTransportTest {
 
     @Test
     fun closingConnectionUnblocksPendingReceive() = withTimeoutBlocking {
-        TlsTransport(identity("a")).listen { conn -> conn.receive() }.use { listener ->
+        loopbackServer(identity("a")).listen { conn -> conn.receive() }.use { listener ->
             val client = TlsTransport(identity("b")).connect("127.0.0.1", listener.port)
             val pending = async { client.receive() }
             delay(100)
@@ -267,7 +288,7 @@ class TlsTransportTest {
 
     @Test
     fun cancellingReceiveClosesConnection() = withTimeoutBlocking {
-        TlsTransport(identity("a")).listen { conn -> conn.receive() }.use { listener ->
+        loopbackServer(identity("a")).listen { conn -> conn.receive() }.use { listener ->
             val client = TlsTransport(identity("b")).connect("127.0.0.1", listener.port)
             assertNull(withTimeoutOrNull(100) { client.receive() })
             assertTrue((client as SocketFrameChannel).isClosed)
@@ -281,7 +302,7 @@ class TlsTransportTest {
     fun concurrentSendsDoNotInterleave() = withTimeoutBlocking {
         val received = CompletableDeferred<List<Frame>>()
         val count = 50
-        TlsTransport(identity("a")).listen { conn ->
+        loopbackServer(identity("a")).listen { conn ->
             received.complete(List(count) { conn.receive()!! })
         }.use { listener ->
             TlsTransport(identity("b")).connect("127.0.0.1", listener.port).use { client ->
