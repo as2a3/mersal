@@ -1,4 +1,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -22,6 +25,10 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.aslan.mersal.MainKt"
+
+        buildTypes.release.proguard {
+            configurationFiles.from(project.file("proguard-rules.pro"))
+        }
 
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
@@ -55,6 +62,31 @@ compose.desktop {
                 packageName = "mersal" // Debian package names are lowercase.
                 iconFile.set(project.file("icons/mersal.png"))
             }
+        }
+    }
+}
+
+// ProGuard rewrites the classes of signed jars (BouncyCastle) but keeps their signature files, so the
+// JVM rejects those classes at load time ("SHA-256 digest error") and the release app can't start.
+// Drop the signatures from ProGuard's output jars; the desktop JVM doesn't need BouncyCastle signed.
+tasks.matching { it.name == "proguardReleaseJars" }.configureEach {
+    val outDir = layout.buildDirectory.dir("compose/tmp/main-release/proguard")
+    doLast {
+        val signature = Regex("META-INF/[^/]+\\.(SF|RSA|DSA|EC)", RegexOption.IGNORE_CASE)
+        outDir.get().asFile.listFiles { f -> f.extension == "jar" }.orEmpty().forEach { jar ->
+            val signed = ZipFile(jar).use { zip -> zip.entries().asSequence().any { signature.matches(it.name) } }
+            if (!signed) return@forEach
+            val tmp = File(jar.parentFile, "${jar.name}.unsigned")
+            ZipFile(jar).use { zip ->
+                ZipOutputStream(tmp.outputStream()).use { out ->
+                    zip.entries().asSequence().filterNot { signature.matches(it.name) }.forEach { entry ->
+                        out.putNextEntry(ZipEntry(entry.name).apply { time = entry.time })
+                        if (!entry.isDirectory) zip.getInputStream(entry).use { it.copyTo(out) }
+                        out.closeEntry()
+                    }
+                }
+            }
+            check(jar.delete() && tmp.renameTo(jar)) { "could not replace $jar" }
         }
     }
 }
