@@ -24,7 +24,7 @@ compose.desktop {
         mainClass = "com.aslan.mersal.MainKt"
 
         nativeDistributions {
-            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Mersal" // The app's name in Finder, the Dock and installers.
             // From `./gradlew :desktopApp:suggestRuntimeModules`: the bundled runtime is trimmed to the
             // modules listed here plus the defaults, so a missing one only fails in packaged builds.
@@ -42,7 +42,15 @@ compose.desktop {
                     """.trimIndent()
                 }
             }
-            windows { iconFile.set(project.file("icons/mersal.ico")) }
+            windows {
+                iconFile.set(project.file("icons/mersal.ico"))
+                menu = true // Start menu entry
+                shortcut = true // Desktop shortcut
+                dirChooser = true // Let the installer pick the install folder
+                perUserInstall = true // No admin rights needed
+                // Fixed forever: lets a newer .exe/.msi upgrade an installed Mersal instead of installing a second copy.
+                upgradeUuid = "A0D0A2D4-29FD-433E-834F-36058D0597A1"
+            }
             linux {
                 packageName = "mersal" // Debian package names are lowercase.
                 iconFile.set(project.file("icons/mersal.png"))
