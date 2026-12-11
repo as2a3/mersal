@@ -82,7 +82,7 @@ class IosFilePicker(private val onError: (String) -> Unit) : FilePicker {
 }
 
 /** The view controller currently on top of the key window. */
-private fun topViewController(): UIViewController? {
+internal fun topViewController(): UIViewController? {
     val window = UIApplication.sharedApplication.connectedScenes
         .filterIsInstance<UIWindowScene>()
         .flatMap { it.windows.filterIsInstance<UIWindow>() }

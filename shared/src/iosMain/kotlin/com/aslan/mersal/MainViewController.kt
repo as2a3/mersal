@@ -24,6 +24,7 @@ import com.aslan.mersal.ui.AppOnboarding
 import com.aslan.mersal.node.IosNodePlatform
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.KeychainException
+import com.aslan.mersal.platform.IosSaveFolder
 import com.aslan.mersal.platform.KeychainKeyStore
 import com.aslan.mersal.platform.MigrationException
 import com.aslan.mersal.platform.StateFileMigrationException
@@ -76,10 +77,13 @@ private class IosApp {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val storage = appStorage()
+    private val saveDir = appDirectory(NSDocumentDirectory)
+    val saveFolder = IosSaveFolder(UserDefaultsTextStore("mersal.saveLocation"), saveDir)
     private val platform = IosNodePlatform(
         stateDir = storage.stateDir,
-        saveDir = appDirectory(NSDocumentDirectory),
+        saveDir = saveDir,
         keyStore = storage.keyStore,
+        fileSinkFactory = saveFolder::sink,
     )
     private val discovery: Discovery = NonFatalDiscovery(platform.discovery()) { e ->
         viewModel.reportError(AppLocale.strings.discoveryFailed(true, e.message ?: e::class.simpleName.orEmpty()))
@@ -89,6 +93,11 @@ private class IosApp {
     /** Created before the node starts so no event is missed. */
     val viewModel: MersalViewModel = MersalViewModel(node, IosPlatformActions(onError = { viewModel.reportError(it) }, onInfo = { viewModel.reportInfo(it) }), scope)
     val picker = IosFilePicker { viewModel.reportError(it) }
+
+    init {
+        saveFolder.onError = { viewModel.reportError(it) }
+        saveFolder.onDropped = { viewModel.reportInfo(AppLocale.strings.saveFolderUnavailable(saveFolder.defaultLabel)) }
+    }
 
     private val _startError = MutableStateFlow(storage.error)
 
@@ -261,7 +270,7 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
             }
         }
     } else {
-        App(app.viewModel, app.picker)
+        App(app.viewModel, app.picker, app.saveFolder)
     }
 }
 

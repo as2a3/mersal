@@ -48,13 +48,16 @@ class IosNodePlatform internal constructor(
     private val limits: ConnectionLimits,
     /** Address to listen on; null (the app) means all interfaces. Tests dial 127.0.0.1 and pass it. */
     private val listenHost: String?,
+    /** Builds the sink for each receive session; null means [saveDir]. */
+    private val fileSinkFactory: (() -> FileSink)? = null,
 ) : NodePlatform {
     constructor(
         stateDir: String,
         saveDir: String,
         keyStore: IosKeyStore,
         limits: ConnectionLimits = ConnectionLimits(),
-    ) : this(stateDir, saveDir, keyStore, limits, listenHost = null)
+        fileSinkFactory: (() -> FileSink)? = null,
+    ) : this(stateDir, saveDir, keyStore, limits, listenHost = null, fileSinkFactory = fileSinkFactory)
 
     @Volatile
     private var healing: HealingListener? = null
@@ -74,7 +77,7 @@ class IosNodePlatform internal constructor(
 
     override fun settingsStorage(): TextStorage = IosTextStorage("$stateDir/settings.json")
 
-    override fun fileSink(): FileSink = IosDirectoryFileSink(saveDir)
+    override fun fileSink(): FileSink = fileSinkFactory?.invoke() ?: IosDirectoryFileSink(saveDir)
 
     /**
      * Bonjour discovery advertising on this platform's current listener (start it only after the node
