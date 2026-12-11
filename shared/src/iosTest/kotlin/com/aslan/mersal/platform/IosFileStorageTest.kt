@@ -71,7 +71,7 @@ class IosFileStorageTest {
         sink.openTemp(".t-0.part").use { it.writeString("new") }
         writeText("$dir/a.txt", "old") // Appears after the session picked "a.txt".
         val path = sink.commit(".t-0.part", "a.txt")
-        assertEquals("$dir/a (1).txt", path)
+        assertStamped(dir, path)
         assertEquals("old", readText("$dir/a.txt"))
         assertEquals("new", readText(path))
     }
@@ -87,11 +87,13 @@ class IosFileStorageTest {
             if (targets.size == 1) writeText(target, "old") // Wins the race: RENAME_EXCL must refuse it.
         }
         val path = sink.commit(".t-0.part", "a.txt")
-        assertEquals(listOf("$dir/a.txt", "$dir/a (1).txt"), targets)
-        assertEquals("$dir/a (1).txt", path)
+        assertEquals("$dir/a.txt", targets[0])
+        assertEquals(2, targets.size)
+        assertStamped(dir, targets[1])
+        assertStamped(dir, path)
         assertEquals("old", readText("$dir/a.txt"))
         assertEquals("new", readText(path))
-        assertEquals(listOf("a (1).txt", "a.txt"), list(dir))
+        assertEquals(listOf(path.substringAfterLast('/'), "a.txt"), list(dir))
     }
 
     @Test
@@ -106,7 +108,7 @@ class IosFileStorageTest {
             first = false
         }
         val path = sink.commit(".t-0.part", "a.txt")
-        assertEquals("$dir/a (1).txt", path)
+        assertStamped(dir, path)
         assertEquals("outside", readText("$root/outside.txt"), "the symlink's target is untouched")
         assertEquals("$root/outside.txt", NSFileManager.defaultManager.destinationOfSymbolicLinkAtPath("$dir/a.txt", null))
     }
@@ -118,7 +120,7 @@ class IosFileStorageTest {
         val sink = IosDirectoryFileSink(dir)
         sink.openTemp(".t-0.part").use { it.writeString("new") }
         val path = sink.commit(".t-0.part", "a.txt")
-        assertEquals("$dir/a (1).txt", path)
+        assertStamped(dir, path)
         assertEquals("new", readText(path))
         assertTrue(SystemFileSystem.metadataOrNull(Path("$root/missing/target")) == null, "symlink target not created")
         assertEquals(
@@ -178,3 +180,10 @@ private fun list(dir: String): List<String> = SystemFileSystem.list(Path(dir)).m
 private fun readText(path: String): String = SystemFileSystem.source(Path(path)).buffered().use { it.readString() }
 
 private fun writeText(path: String, text: String) = SystemFileSystem.sink(Path(path)).buffered().use { it.writeString(text) }
+
+private val stampedA = Regex("""a \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.txt""")
+
+/** [path] is "[dir]/a <date time>.txt", the name a clash with "a.txt" gets. */
+private fun assertStamped(dir: String, path: String) {
+    kotlin.test.assertTrue(path.startsWith("$dir/") && stampedA.matches(path.removePrefix("$dir/")), path)
+}

@@ -48,7 +48,7 @@ class SafTreeSink(private val resolver: ContentResolver, private val tree: Uri) 
         val temp = temps.remove(tempName) ?: throw IOException("No open temp file $tempName")
         var renamed = false
         try {
-            val name = FileNames.unique(finalName, childNames()::contains)
+            val name = FileNames.unique(finalName, exists = childNames()::contains)
             val uri = try {
                 DocumentsContract.renameDocument(resolver, temp, name)
             } catch (e: UnsupportedOperationException) {

@@ -41,10 +41,10 @@ class IosCoordinatedFileSinkTest {
         val sink = IosCoordinatedFileSink(NSURL.fileURLWithPath(folder), staging)
         sink.openTemp(".t-0.part").use { it.writeString("new") }
         val path = sink.commit(".t-0.part", "a.txt")
-        assertEquals("$folder/a (1).txt", path)
+        assertStamped(folder, path)
         assertEquals("new", read(path))
         assertEquals("old", read("$folder/a.txt"))
-        assertEquals(listOf("a (1).txt", "a.txt"), list(folder))
+        assertEquals(listOf(path.substringAfterLast('/'), "a.txt"), list(folder))
         assertTrue(list(staging).isEmpty(), "staging left: ${list(staging)}")
     }
 
@@ -56,4 +56,11 @@ class IosCoordinatedFileSinkTest {
         assertTrue(list(staging).isEmpty())
         assertTrue(list(folder).isEmpty())
     }
+}
+
+private val stampedA = Regex("""a \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.txt""")
+
+/** [path] is "[dir]/a <date time>.txt", the name a clash with "a.txt" gets. */
+private fun assertStamped(dir: String, path: String) {
+    kotlin.test.assertTrue(path.startsWith("$dir/") && stampedA.matches(path.removePrefix("$dir/")), path)
 }

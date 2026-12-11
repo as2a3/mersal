@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.MediaStore
 import com.aslan.mersal.transfer.FileNames
 import com.aslan.mersal.transfer.FileSink
+import com.aslan.mersal.transfer.fileTimestamp
 import kotlinx.io.Sink
 import kotlinx.io.asSink
 import kotlinx.io.buffered
@@ -25,6 +26,10 @@ class MediaStoreDownloadsSink(
 ) : FileSink {
     private val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
     private val temps = ConcurrentHashMap<String, Uri>()
+
+    private companion object {
+        const val MAX_RENAMES = 5
+    }
 
     /** True if this app already saved a file with [name] there (rows of other apps are not visible). */
     override fun exists(name: String): Boolean =
@@ -57,23 +62,43 @@ class MediaStoreDownloadsSink(
     }
 
     /**
-     * Names the file (the next free "name (n).ext" among this app's files there; MediaStore itself
-     * renames on a clash with a file it cannot show us) and publishes it. Returns its content URI.
+     * Names the file (its own name, or with the time it arrived added on a clash) and publishes it.
+     * MediaStore renames on a clash with a file it cannot show us (one from another app, or from
+     * before a reinstall) to "name.ext (1)", which breaks the extension: the name it chose is read
+     * back, and if it differs the file is renamed again, the clashing name counted as taken.
+     * Returns its content URI.
      */
     override fun commit(tempName: String, finalName: String): String {
         val uri = temps.remove(tempName) ?: throw IOException("No open temp file $tempName")
         try {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, FileNames.unique(finalName, ::exists))
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            val stamp = fileTimestamp()
+            val taken = mutableSetOf<String>()
+            var wanted = FileNames.unique(finalName, stamp) { it in taken || exists(it) }
+            rename(uri, wanted, publish = true)
+            repeat(MAX_RENAMES) {
+                if (displayName(uri) == wanted) return uri.toString()
+                taken += wanted
+                wanted = FileNames.unique(finalName, stamp) { it in taken || exists(it) }
+                rename(uri, wanted, publish = false)
             }
-            if (resolver.update(uri, values, null, null) != 1) throw IOException("Couldn't save $finalName")
+            return uri.toString() // Keeps whatever name MediaStore settled on.
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
         }
-        return uri.toString()
     }
+
+    private fun rename(uri: Uri, name: String, publish: Boolean) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            if (publish) put(MediaStore.MediaColumns.IS_PENDING, 0)
+        }
+        if (resolver.update(uri, values, null, null) != 1) throw IOException("Couldn't save $name")
+    }
+
+    private fun displayName(uri: Uri): String? =
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
 
     override fun discard(tempName: String) {
         temps.remove(tempName)?.let { resolver.delete(it, null, null) }

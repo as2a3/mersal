@@ -243,7 +243,7 @@ object TransferSession {
                             throw integrityAbort()
                         }
                         out.close()
-                        val finalName = FileNames.unique(FileNames.sanitize(item.name), sink::exists)
+                        val finalName = FileNames.unique(FileNames.sanitize(item.name), exists = sink::exists)
                         val path = sink.commit(tempName, finalName)
                         committed = true
                         return ReceivedItem.File(path, finalName, item.size)

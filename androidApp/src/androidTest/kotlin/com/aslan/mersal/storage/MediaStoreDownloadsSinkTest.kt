@@ -51,8 +51,28 @@ class MediaStoreDownloadsSinkTest {
         val first = receive(sink, "a.txt", "one")
         val second = receive(MediaStoreDownloadsSink(resolver, path), "a.txt", "two")
         assertEquals("a.txt", nameOf(first))
-        assertEquals("a (1).txt", nameOf(second))
+        assertTrue(nameOf(second), Regex("""a \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.txt""").matches(nameOf(second)))
         assertEquals("one", resolver.openInputStream(first)!!.use { it.readBytes().decodeToString() })
+    }
+
+    @Test
+    fun clashWithAFileItCannotSeeGetsATimestamp() {
+        // Written by the shell, so this app cannot see it in MediaStore; MediaStore itself would rename
+        // ours to "b.txt (1)", which breaks the extension.
+        shell("mkdir -p /sdcard/$path")
+        shell("touch /sdcard/${path}b.txt")
+        val sink = MediaStoreDownloadsSink(resolver, path)
+        assertFalse(sink.exists("b.txt"))
+        val uri = receive(sink, "b.txt", "new")
+        assertTrue(nameOf(uri), Regex("""b \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.txt""").matches(nameOf(uri)))
+        assertEquals("text/plain", resolver.getType(uri))
+        shell("rm -rf /sdcard/$path")
+    }
+
+    private fun shell(cmd: String) {
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand(cmd).let { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use { s -> s.readBytes() } }
+        Thread.sleep(300)
     }
 
     @Test

@@ -187,13 +187,13 @@ class TransferSessionTest {
         )
 
         val received = receiver.await() as TransferResult.Received
-        assertEquals(
-            listOf("report (1).pdf", "report (2).pdf"),
-            received.items.map { (it as ReceivedItem.File).name },
-        )
+        val names = received.items.map { (it as ReceivedItem.File).name }
+        val stamp = Regex("""\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}""")
+        assertTrue(Regex("report $stamp\\.pdf").matches(names[0]), names[0])
+        assertTrue(names[1] == names[0].removeSuffix(".pdf") + " (1).pdf" || Regex("report $stamp\\.pdf").matches(names[1]), names[1])
         assertContentEquals(bytes(1), sink.files.getValue("report.pdf"))
-        assertContentEquals(bytes(4), sink.files.getValue("report (1).pdf"))
-        assertContentEquals(bytes(6), sink.files.getValue("report (2).pdf"))
+        assertContentEquals(bytes(4), sink.files.getValue(names[0]))
+        assertContentEquals(bytes(6), sink.files.getValue(names[1]))
     }
 
     @Test

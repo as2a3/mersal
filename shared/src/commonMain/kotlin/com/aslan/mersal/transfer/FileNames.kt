@@ -25,12 +25,16 @@ object FileNames {
         c.code < 0x20 || c.code in 0x7F..0x9F || c == '\u200E' || c == '\u200F' ||
             c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069'
 
-    fun unique(name: String, exists: (String) -> Boolean): String {
+    /**
+     * [name] if it is free, else "[name] [stamp]" (the time it arrived, before the extension), and
+     * "[name] [stamp] (n)" if even that is taken.
+     */
+    fun unique(name: String, stamp: String = fileTimestamp(), exists: (String) -> Boolean): String {
         if (!exists(name)) return name
         val (base, ext) = split(name)
-        var i = 1
+        var i = 0
         while (true) {
-            val suffix = " ($i)"
+            val suffix = " $stamp" + if (i == 0) "" else " ($i)"
             val keep = (MAX_LENGTH - ext.length - suffix.length).coerceAtLeast(0)
             val candidate = safePrefix(base, keep) + suffix + ext
             if (!exists(candidate)) return candidate

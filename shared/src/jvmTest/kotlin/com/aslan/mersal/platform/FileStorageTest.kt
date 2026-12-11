@@ -48,7 +48,7 @@ class FileStorageTest {
         sink.openTemp(".t-0.part").use { it.write("new".encodeToByteArray()) }
         File(dir, "a.txt").writeText("old") // Appears after the session picked "a.txt".
         val path = sink.commit(".t-0.part", "a.txt")
-        assertEquals(File(dir, "a (1).txt").absolutePath, path)
+        assertTimestamped(dir, path)
         assertEquals("old", File(dir, "a.txt").readText())
         assertEquals("new", File(path).readText())
     }
@@ -66,7 +66,7 @@ class FileStorageTest {
                 pool.shutdownNow()
             }
         }
-        assertEquals(File(dir, "a (1).txt").absolutePath, path)
+        assertTimestamped(dir, path)
         assertEquals("new", File(path).readText())
         assertTrue(Files.isSymbolicLink(File(dir, "a.txt").toPath()))
     }
@@ -95,5 +95,11 @@ class FileStorageTest {
         assertFailsWith<IOException> { sink.commit(".t-0.part", "../escape.txt") }
         assertEquals(emptyList(), dir.list()!!.toList(), "temp file removed")
         assertEquals(setOf("save"), root.list()!!.toSet())
+    }
+
+    private fun assertTimestamped(dir: File, path: String) {
+        val f = File(path)
+        assertEquals(dir.absolutePath, f.parentFile.absolutePath)
+        assertTrue(Regex("""a \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.txt""").matches(f.name), f.name)
     }
 }

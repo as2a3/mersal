@@ -7,6 +7,7 @@ import kotlinx.io.writeString
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -43,7 +44,8 @@ class SafTreeSinkTest {
         val first = receive(SafTreeSink(resolver, tree!!), name, "one")
         val second = receive(SafTreeSink(resolver, tree), name, "two")
         assertEquals(name, nameOf(first))
-        assertEquals(name.replace(".txt", " (1).txt"), nameOf(second))
+        val stamped = Regex(Regex.escape(name.removeSuffix(".txt")) + """ \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}\.txt""")
+        assertTrue(nameOf(second), stamped.matches(nameOf(second)))
         assertEquals("one", resolver.openInputStream(first)!!.use { it.readBytes().decodeToString() })
     }
 

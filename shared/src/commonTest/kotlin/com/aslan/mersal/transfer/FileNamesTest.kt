@@ -48,15 +48,25 @@ class FileNamesTest {
         assertEquals("x".repeat(199), noExt)
     }
 
-    @Test fun uniqueAddsCounter() =
-        assertEquals("a (2).txt", FileNames.unique("a.txt") { it in setOf("a.txt", "a (1).txt") })
-    @Test fun uniqueNoExtension() = assertEquals("README (1)", FileNames.unique("README") { it == "README" })
-    @Test fun uniqueReturnsNameWhenFree() = assertEquals("a.txt", FileNames.unique("a.txt") { false })
+    private val t = "2026-12-11 16-48-22"
+
+    @Test fun uniqueAddsTimestamp() =
+        assertEquals("a 2026-12-11 16-48-22.txt", FileNames.unique("a.txt", t) { it == "a.txt" })
+    @Test fun uniqueAddsCounterAfterTimestamp() =
+        assertEquals(
+            "a 2026-12-11 16-48-22 (2).txt",
+            FileNames.unique("a.txt", t) { it in setOf("a.txt", "a $t.txt", "a $t (1).txt") },
+        )
+    @Test fun uniqueNoExtension() = assertEquals("README $t", FileNames.unique("README", t) { it == "README" })
+    @Test fun uniqueReturnsNameWhenFree() = assertEquals("a.txt", FileNames.unique("a.txt", t) { false })
 
     @Test fun uniqueRespectsLengthCap() {
         val name = "x".repeat(196) + ".txt"
-        val r = FileNames.unique(name) { it == name }
+        val r = FileNames.unique(name, t) { it == name }
         assertEquals(200, r.length)
-        assertTrue(r.endsWith(" (1).txt"))
+        assertTrue(r.endsWith(" $t.txt"))
     }
+
+    @Test fun timestampIsFileSafe() =
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}""").matches(fileTimestamp()))
 }
