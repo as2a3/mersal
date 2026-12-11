@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,41 +44,29 @@ import com.aslan.mersal.ui.theme.Spacing
 import com.aslan.mersal.ui.theme.ThemeMode
 import com.aslan.mersal.ui.theme.mersalColors
 
-/** Settings' Appearance section: light or dark, and the home screen's style. */
+/** Settings' Appearance section: light or dark, and the home screen's style as three small tiles. */
 @Composable
 fun AppearanceSection() {
     val appearance by AppAppearance.current.collectAsState()
     val s = LocalStrings.current
-    SectionHeader(s.appearance, Modifier.padding(top = Spacing.sm, start = Spacing.xs))
-    MersalCard(Modifier.fillMaxWidth()) {
-        Label(s.themeMode)
+    SectionHeader(s.appearance, Modifier.padding(start = Spacing.xs))
+    MersalCard(Modifier.fillMaxWidth(), padding = PaddingValues(Spacing.md)) {
         Segmented(
             options = listOf(ThemeMode.System to s.modeSystem, ThemeMode.Light to s.modeLight, ThemeMode.Dark to s.modeDark),
             selected = appearance.mode,
             onSelect = AppAppearance::setMode,
         )
-        Spacer(Modifier.size(Spacing.lg))
-        Label(s.homeStyle)
-        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        Spacer(Modifier.size(Spacing.md))
+        Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             listOf(
-                Triple(HomeStyle.Threads, s.styleThreads, s.styleThreadsHint),
-                Triple(HomeStyle.Orbit, s.styleOrbit, s.styleOrbitHint),
-                Triple(HomeStyle.Calm, s.styleCalm, s.styleCalmHint),
-            ).forEach { (style, name, hint) ->
-                StyleCard(style, name, hint, selected = appearance.style == style, onClick = { AppAppearance.setStyle(style) })
+                HomeStyle.Threads to s.styleThreads,
+                HomeStyle.Orbit to s.styleOrbit,
+                HomeStyle.Calm to s.styleCalm,
+            ).forEach { (style, name) ->
+                StyleTile(style, name, appearance.style == style, { AppAppearance.setStyle(style) }, Modifier.weight(1f))
             }
         }
     }
-}
-
-@Composable
-private fun Label(text: String) {
-    Text(
-        text,
-        style = MaterialTheme.typography.labelLarge,
-        color = mersalColors.muted,
-        modifier = Modifier.padding(bottom = Spacing.sm),
-    )
 }
 
 /** A row of equal choices, the selected one filled. */
@@ -120,24 +109,26 @@ internal fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect
 private val RoundedButton = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
 
 @Composable
-private fun StyleCard(style: HomeStyle, name: String, hint: String, selected: Boolean, onClick: () -> Unit) {
+private fun StyleTile(style: HomeStyle, name: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
     val c = mersalColors
-    Row(
-        Modifier
-            .fillMaxWidth()
+    Column(
+        modifier
             .clip(MersalShapes.button)
             .background(if (selected) c.primary.copy(alpha = 0.10f) else c.surface)
-            .border(1.dp, if (selected) c.primary.copy(alpha = 0.55f) else c.divider, MersalShapes.button)
+            .border(if (selected) 1.5.dp else 1.dp, if (selected) c.primary else c.divider, MersalShapes.button)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(Spacing.md),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = Spacing.sm, horizontal = Spacing.xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(Spacing.xs),
     ) {
-        StylePreview(style, Modifier.size(width = 56.dp, height = 56.dp))
-        Spacer(Modifier.width(Spacing.md))
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = c.onBackground)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = c.muted)
-        }
+        StylePreview(style, Modifier.size(44.dp))
+        Text(
+            name,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) c.onBackground else c.muted,
+            maxLines = 1,
+        )
     }
 }
 

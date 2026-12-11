@@ -123,7 +123,12 @@ interface Strings {
     val back: String
     val deviceName: String
     val saveName: String
-    val whoCanSend: String
+    val seenAsHint: String
+    val editName: String
+    val receiving: String
+    val onlyMyDevices: String
+    val onlyMyDevicesHint: String
+    val languageAuto: String
     val receivedFiles: String
     val changeFolder: String
     val resetFolder: String
@@ -302,7 +307,12 @@ object EnglishStrings : Strings {
     override val back = "Back"
     override val deviceName = "Device name"
     override val saveName = "Save name"
-    override val whoCanSend = "Who can send to this device"
+    override val seenAsHint = "How others see you on the network"
+    override val editName = "Edit name"
+    override val receiving = "Receiving"
+    override val onlyMyDevices = "Only my devices"
+    override val onlyMyDevicesHint = "When off, you're asked before an unknown device can send"
+    override val languageAuto = "Auto"
     override val receivedFiles = "Received files"
     override val changeFolder = "Change"
     override val resetFolder = "Reset to default"
@@ -559,7 +569,12 @@ object ArabicStrings : Strings {
     override val back = "رجوع"
     override val deviceName = "اسم الجهاز"
     override val saveName = "حفظ الاسم"
-    override val whoCanSend = "من يمكنه الإرسال إلى هذا الجهاز"
+    override val seenAsHint = "هكذا يراك الآخرون على الشبكة"
+    override val editName = "تعديل الاسم"
+    override val receiving = "الاستقبال"
+    override val onlyMyDevices = "من أجهزتي فقط"
+    override val onlyMyDevicesHint = "عند الإيقاف نسألك قبل أن يرسل إليك جهاز غير معروف"
+    override val languageAuto = "تلقائي"
     override val receivedFiles = "الملفات المستلمة"
     override val changeFolder = "تغيير"
     override val resetFolder = "استعادة الافتراضي"
