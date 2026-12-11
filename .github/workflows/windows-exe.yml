@@ -1,14 +1,13 @@
 # Builds the Windows installer (Mersal-<version>.exe). jpackage can't cross-build, so this runs on Windows.
-# Run it by hand from the Actions tab, or push a tag like v1.0.0 to also attach the .exe to a GitHub release.
+# Runs only on pushes to main; the .exe is attached to the run as the Mersal-windows-exe artifact.
 name: Windows installer
 
 on:
-  workflow_dispatch:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
-  contents: write # only used to create the release on tag pushes
+  contents: read
 
 jobs:
   exe:
@@ -32,12 +31,3 @@ jobs:
           name: Mersal-windows-exe
           path: desktopApp/build/compose/binaries/main/exe/*.exe
           if-no-files-found: error
-
-      - name: Attach to release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" desktopApp/build/compose/binaries/main/exe/*.exe --clobber
