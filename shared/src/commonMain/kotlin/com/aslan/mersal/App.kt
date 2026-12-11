@@ -5,6 +5,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -92,7 +93,7 @@ fun App(
         MersalTheme(dark) {
             Box(Modifier.fillMaxSize()) {
                 Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
-                    BoxWithConstraints(Modifier.padding(inner)) {
+                    BoxWithConstraints(Modifier.padding(inner).consumeWindowInsets(inner)) {
                         val wide = maxWidth >= Spacing.twoPaneMinWidth
                         // Back closes settings, then (on a phone, where it covers the list) the open thread.
                         backHandler(settings || (!wide && selected != null)) {
