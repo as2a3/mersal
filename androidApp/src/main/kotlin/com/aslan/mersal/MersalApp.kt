@@ -15,6 +15,8 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.aslan.mersal.discovery.NsdDiscovery
 import com.aslan.mersal.i18n.AppLocale
 import com.aslan.mersal.i18n.FileLanguageStore
+import com.aslan.mersal.ui.theme.AppAppearance
+import com.aslan.mersal.ui.theme.FileAppearanceStore
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.ui.MersalViewModel
@@ -67,6 +69,7 @@ class MersalApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppLocale.init(FileLanguageStore(File(filesDir, "language")))
+        AppAppearance.init(FileAppearanceStore(File(filesDir, "appearance")))
         val vm = viewModel // collecting starts before the node does
         // Not yet started at this point; ON_START follows when an activity becomes visible.
         val foreground = MutableStateFlow(false)

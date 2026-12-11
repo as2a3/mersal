@@ -20,7 +20,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 
 /** Line icons drawn on a 24-unit grid. [Back] and [Send] point along the reading direction. */
-enum class MersalIcon { Back, Send, Attach, Settings, More, Copy }
+enum class MersalIcon { Back, Send, Up, Attach, Settings, More, Copy }
 
 @Composable
 fun LineIcon(icon: MersalIcon, color: Color, modifier: Modifier) {
@@ -44,6 +44,10 @@ fun LineIcon(icon: MersalIcon, color: Color, modifier: Modifier) {
                 MersalIcon.Send -> {
                     line(5f, 12f, 18f, 12f)
                     line(13f, 6f, 19f, 12f, 13f, 18f)
+                }
+                MersalIcon.Up -> {
+                    line(12f, 19f, 12f, 6f)
+                    line(6f, 11f, 12f, 5f, 18f, 11f)
                 }
                 MersalIcon.Attach -> {
                     line(12f, 5f, 12f, 19f)

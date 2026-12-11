@@ -1,6 +1,7 @@
 package com.aslan.mersal.i18n
 
 import com.aslan.mersal.node.NodeError
+import com.aslan.mersal.ui.theme.AccentPalette
 import com.aslan.mersal.ui.displayFileName
 import com.aslan.mersal.ui.displaySafe
 
@@ -24,6 +25,7 @@ interface Strings {
     val receivingAsk: String
     val receivingOnlyMine: String
     val badgePaired: String
+    val badgeNew: String
     val unpair: String
     val pair: String
     val open: String
@@ -54,6 +56,35 @@ interface Strings {
     /** A preview of this device's own last message: "You: photo.jpg". [text] is already display-safe. */
     fun fromYou(text: String): String
     fun fileCount(count: Int): String
+
+    // --- Appearance ---
+    val appearance: String
+    val themeMode: String
+    val modeSystem: String
+    val modeLight: String
+    val modeDark: String
+    val homeStyle: String
+    val styleThreads: String
+    val styleThreadsHint: String
+    val styleOrbit: String
+    val styleOrbitHint: String
+    val styleCalm: String
+    val styleCalmHint: String
+    val accentColor: String
+    fun paletteName(palette: AccentPalette): String
+
+    // --- Orbit and Calm homes ---
+    val whosNearby: String
+    val orbitHint: String
+    val you: String
+    fun visibleAs(name: String): String
+    val sendSomething: String
+    val sendSomethingHint: String
+    val sendTo: String
+    val noDeviceToSendTo: String
+    val recentlyReceived: String
+    val nothingReceivedYet: String
+    fun moreDevices(count: Int): String
 
     // --- Dialogs ---
     fun pairWith(peer: String): String
@@ -162,6 +193,7 @@ object EnglishStrings : Strings {
     override val receivingAsk = "Receiving: ask me"
     override val receivingOnlyMine = "Receiving: only my devices"
     override val badgePaired = "Paired"
+    override val badgeNew = "New"
     override val unpair = "Unpair"
     override val pair = "Pair"
     override val open = "Open"
@@ -186,6 +218,39 @@ object EnglishStrings : Strings {
     override fun pairToSend(peer: String) = "Pair with ${peer(peer)} to send to it."
     override fun fromYou(text: String) = "You: $text"
     override fun fileCount(count: Int) = if (count == 1) "1 file" else "$count files"
+
+    override val appearance = "Appearance"
+    override val themeMode = "Theme"
+    override val modeSystem = "System"
+    override val modeLight = "Light"
+    override val modeDark = "Dark"
+    override val homeStyle = "Home screen style"
+    override val styleThreads = "Threads"
+    override val styleThreadsHint = "Your devices as a list, each with its latest message"
+    override val styleOrbit = "Orbit"
+    override val styleOrbitHint = "Nearby devices around you on a radar"
+    override val styleCalm = "Calm"
+    override val styleCalmHint = "One big send button, devices and what you received"
+    override val accentColor = "Color"
+    override fun paletteName(palette: AccentPalette) = when (palette) {
+        AccentPalette.Teal -> "Teal"
+        AccentPalette.Ocean -> "Ocean"
+        AccentPalette.Violet -> "Violet"
+        AccentPalette.Rose -> "Rose"
+        AccentPalette.Lime -> "Lime"
+    }
+
+    override val whosNearby = "Who's nearby"
+    override val orbitHint = "Tap a device to open it, or a new one to pair."
+    override val you = "You"
+    override fun visibleAs(name: String) = "Visible as ${peer(name)}"
+    override val sendSomething = "Send something"
+    override val sendSomethingHint = "Files, photos or text, to a device nearby"
+    override val sendTo = "Send to"
+    override val noDeviceToSendTo = "None of your paired devices is on this network."
+    override val recentlyReceived = "Recently received"
+    override val nothingReceivedYet = "Nothing received yet"
+    override fun moreDevices(count: Int) = "+$count more"
     override fun platformName(platform: String) = displaySafe(platform, 20)
 
     override fun pairWith(peer: String) = "Pair with ${peer(peer)}"
@@ -354,6 +419,7 @@ object ArabicStrings : Strings {
     override val receivingAsk = "الاستلام: اسألني"
     override val receivingOnlyMine = "الاستلام: من أجهزتي فقط"
     override val badgePaired = "مقترن"
+    override val badgeNew = "جديد"
     override val unpair = "إلغاء الاقتران"
     override val pair = "اقتران"
     override val open = "فتح"
@@ -379,6 +445,39 @@ object ArabicStrings : Strings {
     override fun fromYou(text: String) = "أنت: " + isolate(text)
     override fun fileCount(count: Int) =
         plural(count.toLong(), "لا ملفات", "ملف واحد", "ملفان", "$count ملفات", "$count ملفاً", "$count ملف")
+
+    override val appearance = "المظهر"
+    override val themeMode = "السمة"
+    override val modeSystem = "حسب النظام"
+    override val modeLight = "فاتح"
+    override val modeDark = "داكن"
+    override val homeStyle = "نمط الشاشة الرئيسية"
+    override val styleThreads = "محادثات"
+    override val styleThreadsHint = "أجهزتك في قائمة، مع آخر رسالة لكل جهاز"
+    override val styleOrbit = "مدار"
+    override val styleOrbitHint = "الأجهزة القريبة حولك على رادار"
+    override val styleCalm = "هادئ"
+    override val styleCalmHint = "زر إرسال كبير، والأجهزة، وما استلمته"
+    override val accentColor = "اللون"
+    override fun paletteName(palette: AccentPalette) = when (palette) {
+        AccentPalette.Teal -> "فيروزي"
+        AccentPalette.Ocean -> "محيطي"
+        AccentPalette.Violet -> "بنفسجي"
+        AccentPalette.Rose -> "وردي"
+        AccentPalette.Lime -> "ليموني"
+    }
+
+    override val whosNearby = "من القريب منك"
+    override val orbitHint = "اضغط على جهاز لفتحه، أو على جهاز جديد للاقتران به."
+    override val you = "أنت"
+    override fun visibleAs(name: String) = "جهازك ظاهر باسم ${peer(name)}"
+    override val sendSomething = "أرسل شيئاً"
+    override val sendSomethingHint = "ملفات أو صور أو نص، إلى أي جهاز قريب"
+    override val sendTo = "إرسال إلى"
+    override val noDeviceToSendTo = "لا يوجد أيٌّ من أجهزتك المقترنة على هذه الشبكة."
+    override val recentlyReceived = "المستلَمة مؤخراً"
+    override val nothingReceivedYet = "لم يُستلَم شيء بعد"
+    override fun moreDevices(count: Int) = "+⁦$count⁩ أخرى"
     override fun platformName(platform: String) = when (platform.lowercase()) {
         "android" -> "أندرويد"
         "ios" -> "iOS"

@@ -18,6 +18,8 @@ import com.aslan.mersal.i18n.AppLocale
 import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.i18n.Localized
 import com.aslan.mersal.i18n.UserDefaultsLanguageStore
+import com.aslan.mersal.ui.theme.AppAppearance
+import com.aslan.mersal.ui.theme.UserDefaultsAppearanceStore
 import com.aslan.mersal.node.IosNodePlatform
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.KeychainException
@@ -67,6 +69,7 @@ import platform.UIKit.UIViewController
 private class IosApp {
     init {
         AppLocale.init(UserDefaultsLanguageStore()) // First: the storage step below words its errors.
+        AppAppearance.init(UserDefaultsAppearanceStore())
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

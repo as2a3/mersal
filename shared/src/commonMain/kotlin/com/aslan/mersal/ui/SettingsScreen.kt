@@ -96,6 +96,7 @@ fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
                     ChoiceRow(label, selected = policy == p, onClick = { c.setPolicy(p) })
                 }
             }
+            AppearanceSection()
             SectionHeader(s.language, Modifier.padding(top = Spacing.sm, start = Spacing.xs))
             MersalCard(Modifier.fillMaxWidth().selectableGroup(), padding = PaddingValues(Spacing.sm)) {
                 listOf(

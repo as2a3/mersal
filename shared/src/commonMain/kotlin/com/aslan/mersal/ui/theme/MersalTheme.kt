@@ -8,6 +8,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,9 @@ object Spacing {
 
     /** The device list's width in the two-pane layout. */
     val sidebarWidth = 300.dp
+
+    /** The Orbit and Calm homes' width in the two-pane layout. */
+    val homePaneWidth = 400.dp
 
     /** A message bubble is at most this wide. */
     val bubbleMaxWidth = 460.dp
@@ -100,10 +104,14 @@ private fun typography(): Typography {
 
 private val mersalTypography = typography()
 
-/** Follows the system appearance; provides [MersalColors] and a matching Material3 theme. */
+/** Provides [MersalColors] for [dark] or light in [palette], and a matching Material3 theme. */
 @Composable
-fun MersalTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val colors = if (dark) DuskDark else DuskLight
+fun MersalTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    palette: AccentPalette = AccentPalette.Teal,
+    content: @Composable () -> Unit,
+) {
+    val colors = remember(dark, palette) { mersalColors(dark, palette) }
     CompositionLocalProvider(LocalMersalColors provides colors) {
         MaterialTheme(
             colorScheme = colors.toColorScheme(),

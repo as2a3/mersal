@@ -138,7 +138,7 @@ fun DeviceList(
                 }
             }
         }
-        PolicyChip(policy, p, onClick = onOpenSettings)
+        PolicyChip(policy, onClick = onOpenSettings, sidebar = sidebar)
     }
 }
 
@@ -250,7 +250,8 @@ private fun NewDeviceRow(d: DeviceSummary, p: ListPalette, sidebar: Boolean, onP
 }
 
 @Composable
-private fun PolicyChip(policy: ReceivePolicy, p: ListPalette, onClick: () -> Unit) {
+internal fun PolicyChip(policy: ReceivePolicy, onClick: () -> Unit, sidebar: Boolean = false) {
+    val p = listPalette(sidebar)
     val s = LocalStrings.current
     Row(
         Modifier
