@@ -46,32 +46,40 @@ class SafTreeSink(private val resolver: ContentResolver, private val tree: Uri) 
     /** Names the file the next free "name (n).ext" in the folder (a provider may still adjust it). */
     override fun commit(tempName: String, finalName: String): String {
         val temp = temps.remove(tempName) ?: throw IOException("No open temp file $tempName")
-        val name = FileNames.unique(finalName, childNames()::contains)
-        val renamed = try {
-            DocumentsContract.renameDocument(resolver, temp, name)
-        } catch (e: UnsupportedOperationException) {
-            null
-        } catch (e: IllegalStateException) {
-            null
-        }
-        if (renamed != null) return renamed.toString()
-        // The provider cannot rename: copy into a new document under the final name.
+        var renamed = false
         try {
-            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
-                ?: "application/octet-stream"
-            val target = create(name, mime)
-            try {
-                resolver.openInputStream(temp)!!.use { input ->
-                    resolver.openOutputStream(target, "w")!!.use { input.copyTo(it) }
-                }
-            } catch (e: Exception) {
-                delete(target)
-                throw e
+            val name = FileNames.unique(finalName, childNames()::contains)
+            val uri = try {
+                DocumentsContract.renameDocument(resolver, temp, name)
+            } catch (e: UnsupportedOperationException) {
+                null
+            } catch (e: IllegalStateException) {
+                null
             }
-            return target.toString()
+            if (uri != null) {
+                renamed = true
+                return uri.toString()
+            }
+            return copyToNew(temp, name).toString() // The provider cannot rename.
         } finally {
-            delete(temp)
+            // Copied, or the commit failed: never leave the hidden temp in the user's folder.
+            if (!renamed) delete(temp)
         }
+    }
+
+    private fun copyToNew(temp: Uri, name: String): Uri {
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+        val target = create(name, mime)
+        try {
+            resolver.openInputStream(temp)!!.use { input ->
+                resolver.openOutputStream(target, "w")!!.use { input.copyTo(it) }
+            }
+        } catch (e: Exception) {
+            delete(target)
+            throw e
+        }
+        return target
     }
 
     override fun discard(tempName: String) {

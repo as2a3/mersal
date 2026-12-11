@@ -42,6 +42,7 @@ class MediaStoreDownloadsSinkTest {
         assertEquals("hello.txt", nameOf(uri))
         assertEquals("hi", resolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() })
         assertTrue(sink.exists("hello.txt"))
+        assertEquals("text/plain", resolver.getType(uri))
     }
 
     @Test

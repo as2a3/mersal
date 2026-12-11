@@ -75,4 +75,5 @@ class SaveFolderCoreTest {
         assertNull(c.current())
         assertEquals(0, dropped)
     }
+
 }

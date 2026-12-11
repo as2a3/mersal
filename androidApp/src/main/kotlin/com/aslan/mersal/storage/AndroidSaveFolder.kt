@@ -49,34 +49,33 @@ class AndroidSaveFolder(context: Context, store: TextStore) : SaveFolder {
         }
     }
 
-    /** The picker's result: null when cancelled. */
+    /**
+     * The picker's result: null when cancelled. The previous folder's grant is kept for the rest of
+     * the run, so files received there still open from their thread; the next start releases it.
+     */
     fun onPicked(tree: Uri?) {
         if (tree == null) return
-        val previous = core.current()
         try {
             resolver.takePersistableUriPermission(tree, RW)
         } catch (e: SecurityException) {
             return onError(AppLocale.strings.folderPickFailed(e.message ?: "SecurityException"))
         }
-        if (!SafTreeSink.usable(resolver, tree)) {
-            release(tree)
-            return onError(AppLocale.strings.folderPickFailed(tree.toString()))
-        }
+        if (!SafTreeSink.usable(resolver, tree)) return onError(AppLocale.strings.folderPickFailed(tree.toString()))
         core.set(tree.toString(), tree)
-        if (previous != null && previous != tree) release(previous)
     }
 
-    override fun reset() {
-        val previous = core.current()
-        core.reset()
-        previous?.let(::release)
-    }
+    /** Back to Downloads; the old folder's grant is kept for this run (see [onPicked]). */
+    override fun reset() = core.reset()
 
     /** The sink for one receive session, in the chosen folder if it is still usable. */
     fun sink(): FileSink = core.current()?.let { SafTreeSink(resolver, it) } ?: MediaStoreDownloadsSink(resolver)
 
-    private fun release(tree: Uri) {
-        runCatching { resolver.releasePersistableUriPermission(tree, RW) }
+    init {
+        // Grants of folders chosen earlier (changed, reset or dropped since) were kept until now.
+        val keep = store.load()?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        resolver.persistedUriPermissions.filter { it.uri != keep }.forEach {
+            runCatching { resolver.releasePersistableUriPermission(it.uri, RW) }
+        }
     }
 
     private companion object {
