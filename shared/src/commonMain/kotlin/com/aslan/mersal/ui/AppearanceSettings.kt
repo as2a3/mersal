@@ -6,9 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,16 +36,14 @@ import androidx.compose.ui.unit.dp
 import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.ui.components.MersalCard
 import com.aslan.mersal.ui.components.SectionHeader
-import com.aslan.mersal.ui.theme.AccentPalette
 import com.aslan.mersal.ui.theme.AppAppearance
 import com.aslan.mersal.ui.theme.HomeStyle
 import com.aslan.mersal.ui.theme.MersalShapes
 import com.aslan.mersal.ui.theme.Spacing
 import com.aslan.mersal.ui.theme.ThemeMode
-import com.aslan.mersal.ui.theme.colors
 import com.aslan.mersal.ui.theme.mersalColors
 
-/** Settings' Appearance section: light or dark, the home screen's style, and the accent color. */
+/** Settings' Appearance section: light or dark, and the home screen's style. */
 @Composable
 fun AppearanceSection() {
     val appearance by AppAppearance.current.collectAsState()
@@ -72,9 +67,6 @@ fun AppearanceSection() {
                 StyleCard(style, name, hint, selected = appearance.style == style, onClick = { AppAppearance.setStyle(style) })
             }
         }
-        Spacer(Modifier.size(Spacing.lg))
-        Label(s.accentColor)
-        Swatches(appearance.palette, AppAppearance::setPalette)
     }
 }
 
@@ -182,53 +174,6 @@ internal fun StylePreview(style: HomeStyle, modifier: Modifier) {
                         CornerRadius(w * 0.07f),
                     )
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun Swatches(selected: AccentPalette, onSelect: (AccentPalette) -> Unit) {
-    val c = mersalColors
-    val s = LocalStrings.current
-    FlowRow(
-        Modifier.selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-        verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-    ) {
-        AccentPalette.entries.forEach { palette ->
-            val on = palette == selected
-            Column(
-                Modifier
-                    .clip(MersalShapes.button)
-                    .selectable(selected = on, role = Role.RadioButton, onClick = { onSelect(palette) })
-                    .padding(PaddingValues(horizontal = Spacing.xs, vertical = Spacing.xs)),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .border(2.dp, if (on) c.onBackground else Color.Transparent, MersalShapes.pill)
-                        .padding(4.dp)
-                        .clip(MersalShapes.pill)
-                        .background(palette.colors.action),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (on) {
-                        Canvas(Modifier.size(16.dp)) {
-                            val sw = size.width * 0.16f
-                            drawLine(palette.colors.onAction, Offset(size.width * 0.12f, size.height * 0.52f), Offset(size.width * 0.4f, size.height * 0.8f), sw, StrokeCap.Round)
-                            drawLine(palette.colors.onAction, Offset(size.width * 0.4f, size.height * 0.8f), Offset(size.width * 0.88f, size.height * 0.22f), sw, StrokeCap.Round)
-                        }
-                    }
-                }
-                Text(
-                    s.paletteName(palette),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (on) c.onBackground else c.muted,
-                )
             }
         }
     }

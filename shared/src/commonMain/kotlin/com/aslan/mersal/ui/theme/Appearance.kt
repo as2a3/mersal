@@ -15,17 +15,14 @@ enum class ThemeMode(val tag: String) { System("system"), Light("light"), Dark("
  */
 enum class HomeStyle(val tag: String) { Threads("threads"), Orbit("orbit"), Calm("calm") }
 
-/** The color of actions, links and this device's messages. */
-enum class AccentPalette(val tag: String) { Teal("teal"), Ocean("ocean"), Violet("violet"), Rose("rose"), Lime("lime") }
 
 /** The user's appearance choices. */
 data class Appearance(
     val mode: ThemeMode = ThemeMode.System,
     val style: HomeStyle = HomeStyle.Threads,
-    val palette: AccentPalette = AccentPalette.Teal,
 ) {
-    /** As stored: `mode=dark;style=orbit;palette=rose`. */
-    fun encode(): String = "mode=${mode.tag};style=${style.tag};palette=${palette.tag}"
+    /** As stored: `mode=dark;style=orbit`. */
+    fun encode(): String = "mode=${mode.tag};style=${style.tag}"
 
     companion object {
         /** Reads [encode]'s form; a missing or unknown part keeps its default, so this never fails. */
@@ -38,7 +35,6 @@ data class Appearance(
             return Appearance(
                 mode = ThemeMode.entries.firstOrNull { it.tag == parts["mode"] } ?: default.mode,
                 style = HomeStyle.entries.firstOrNull { it.tag == parts["style"] } ?: default.style,
-                palette = AccentPalette.entries.firstOrNull { it.tag == parts["palette"] } ?: default.palette,
             )
         }
     }
@@ -72,8 +68,6 @@ object AppAppearance {
     fun setMode(mode: ThemeMode) = change { it.copy(mode = mode) }
 
     fun setStyle(style: HomeStyle) = change { it.copy(style = style) }
-
-    fun setPalette(palette: AccentPalette) = change { it.copy(palette = palette) }
 
     private fun change(f: (Appearance) -> Appearance) {
         _current.update(f)

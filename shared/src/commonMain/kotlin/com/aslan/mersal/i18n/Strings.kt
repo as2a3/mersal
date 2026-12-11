@@ -1,7 +1,6 @@
 package com.aslan.mersal.i18n
 
 import com.aslan.mersal.node.NodeError
-import com.aslan.mersal.ui.theme.AccentPalette
 import com.aslan.mersal.ui.displayFileName
 import com.aslan.mersal.ui.displaySafe
 
@@ -70,8 +69,6 @@ interface Strings {
     val styleOrbitHint: String
     val styleCalm: String
     val styleCalmHint: String
-    val accentColor: String
-    fun paletteName(palette: AccentPalette): String
 
     // --- Orbit and Calm homes ---
     val whosNearby: String
@@ -245,14 +242,6 @@ object EnglishStrings : Strings {
     override val styleOrbitHint = "Nearby devices around you on a radar"
     override val styleCalm = "Calm"
     override val styleCalmHint = "One big send button, devices and what you received"
-    override val accentColor = "Color"
-    override fun paletteName(palette: AccentPalette) = when (palette) {
-        AccentPalette.Teal -> "Teal"
-        AccentPalette.Ocean -> "Ocean"
-        AccentPalette.Violet -> "Violet"
-        AccentPalette.Rose -> "Rose"
-        AccentPalette.Lime -> "Lime"
-    }
 
     override val whosNearby = "Who's nearby"
     override val orbitHint = "Tap a device to open it, or a new one to pair."
@@ -276,7 +265,7 @@ object EnglishStrings : Strings {
     override val intro3Title = "It stays between your devices"
     override val intro3Body = "Everything travels encrypted, directly from one device to the other. Nothing is uploaded anywhere."
     override val intro4Title = "Make it yours"
-    override val intro4Body = "Pick light or dark, how your home screen looks and its color. You can change this later in Settings."
+    override val intro4Body = "Pick light or dark and how your home screen looks. You can change this later in Settings."
     override fun pageOf(page: Int, count: Int) = "Page $page of $count"
     override fun platformName(platform: String) = displaySafe(platform, 20)
 
@@ -485,14 +474,6 @@ object ArabicStrings : Strings {
     override val styleOrbitHint = "الأجهزة القريبة حولك على رادار"
     override val styleCalm = "هادئ"
     override val styleCalmHint = "زر إرسال كبير، والأجهزة، وما استلمته"
-    override val accentColor = "اللون"
-    override fun paletteName(palette: AccentPalette) = when (palette) {
-        AccentPalette.Teal -> "فيروزي"
-        AccentPalette.Ocean -> "محيطي"
-        AccentPalette.Violet -> "بنفسجي"
-        AccentPalette.Rose -> "وردي"
-        AccentPalette.Lime -> "ليموني"
-    }
 
     override val whosNearby = "من القريب منك"
     override val orbitHint = "اضغط على جهاز لفتحه، أو على جهاز جديد للاقتران به."
@@ -516,7 +497,7 @@ object ArabicStrings : Strings {
     override val intro3Title = "يبقى بين أجهزتك"
     override val intro3Body = "ينتقل كل شيء مشفّراً من جهاز إلى آخر مباشرة، ولا يُرفع أي شيء إلى أي مكان."
     override val intro4Title = "اجعله على ذوقك"
-    override val intro4Body = "اختر الوضع الفاتح أو الداكن، وشكل شاشتك الرئيسية ولونها. يمكنك تغيير ذلك لاحقاً من الإعدادات."
+    override val intro4Body = "اختر الوضع الفاتح أو الداكن، وشكل شاشتك الرئيسية. يمكنك تغيير ذلك لاحقاً من الإعدادات."
     override fun pageOf(page: Int, count: Int) = "الصفحة ⁦$page⁩ من ⁦$count⁩"
     override fun platformName(platform: String) = when (platform.lowercase()) {
         "android" -> "أندرويد"

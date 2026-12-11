@@ -354,7 +354,7 @@ private fun LockArt() {
     }
 }
 
-/** Page four's choices: light or dark, the home style and the accent color, applied at once. */
+/** Page four's choices: light or dark and the home style, applied at once. */
 @Composable
 private fun LookChoices() {
     val c = mersalColors
@@ -389,9 +389,6 @@ private fun LookChoices() {
                     )
                 }
             }
-        }
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Swatches(appearance.palette, AppAppearance::setPalette)
         }
     }
 }

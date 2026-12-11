@@ -104,14 +104,13 @@ private fun typography(): Typography {
 
 private val mersalTypography = typography()
 
-/** Provides [MersalColors] for [dark] or light in [palette], and a matching Material3 theme. */
+/** Provides [MersalColors] for [dark] or light, and a matching Material3 theme. */
 @Composable
 fun MersalTheme(
     dark: Boolean = isSystemInDarkTheme(),
-    palette: AccentPalette = AccentPalette.Teal,
     content: @Composable () -> Unit,
 ) {
-    val colors = remember(dark, palette) { mersalColors(dark, palette) }
+    val colors = remember(dark) { mersalColors(dark) }
     CompositionLocalProvider(LocalMersalColors provides colors) {
         MaterialTheme(
             colorScheme = colors.toColorScheme(),

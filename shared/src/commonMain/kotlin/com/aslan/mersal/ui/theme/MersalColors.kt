@@ -109,72 +109,8 @@ val DuskLight = MersalColors(
     isDark = false,
 )
 
-/**
- * An accent palette's colors: [action] with [onAction] fills buttons on both themes; [textOnLight]
- * and [textOnDark] are its text-safe shades on each theme's surfaces; [linkOnNavy] is its links on
- * the light theme's navy bubbles; [bubbleDark] (with [onBubbleDark], [mutedOnBubbleDark],
- * [linkOnBubbleDark]) is this device's messages on the dark theme.
- */
-@Immutable
-data class PaletteColors(
-    val action: Color,
-    val onAction: Color,
-    val textOnLight: Color,
-    val textOnDark: Color,
-    val linkOnNavy: Color,
-    val bubbleDark: Color,
-    val onBubbleDark: Color,
-    val mutedOnBubbleDark: Color,
-    val linkOnBubbleDark: Color,
-)
-
-val AccentPalette.colors: PaletteColors
-    get() = when (this) {
-        AccentPalette.Teal -> PaletteColors(
-            action = Color(0xFF2DD4BF), onAction = Color(0xFF04201C),
-            textOnLight = Color(0xFF0F766E), textOnDark = Color(0xFF2DD4BF), linkOnNavy = Color(0xFF5EEAD4),
-            bubbleDark = Color(0xFF134E4A), onBubbleDark = Color(0xFFE6FFFA),
-            mutedOnBubbleDark = Color(0xFFA7D8D0), linkOnBubbleDark = Color(0xFF99F6E4),
-        )
-        AccentPalette.Ocean -> PaletteColors(
-            action = Color(0xFF38BDF8), onAction = Color(0xFF04223A),
-            textOnLight = Color(0xFF0369A1), textOnDark = Color(0xFF38BDF8), linkOnNavy = Color(0xFF7DD3FC),
-            bubbleDark = Color(0xFF0C4A6E), onBubbleDark = Color(0xFFE0F2FE),
-            mutedOnBubbleDark = Color(0xFFA5CCE6), linkOnBubbleDark = Color(0xFFBAE6FD),
-        )
-        AccentPalette.Violet -> PaletteColors(
-            action = Color(0xFFA78BFA), onAction = Color(0xFF1E1442),
-            textOnLight = Color(0xFF6D28D9), textOnDark = Color(0xFFA78BFA), linkOnNavy = Color(0xFFC4B5FD),
-            bubbleDark = Color(0xFF3B2A73), onBubbleDark = Color(0xFFF3EEFF),
-            mutedOnBubbleDark = Color(0xFFC2B5EC), linkOnBubbleDark = Color(0xFFDDD6FE),
-        )
-        AccentPalette.Rose -> PaletteColors(
-            action = Color(0xFFFB7185), onAction = Color(0xFF3B0712),
-            textOnLight = Color(0xFFBE123C), textOnDark = Color(0xFFFB7185), linkOnNavy = Color(0xFFFDA4AF),
-            bubbleDark = Color(0xFF6B1D2E), onBubbleDark = Color(0xFFFFF1F3),
-            mutedOnBubbleDark = Color(0xFFF0B8C2), linkOnBubbleDark = Color(0xFFFECDD3),
-        )
-        AccentPalette.Lime -> PaletteColors(
-            action = Color(0xFFA3E635), onAction = Color(0xFF1A2E05),
-            textOnLight = Color(0xFF4D7C0F), textOnDark = Color(0xFFA3E635), linkOnNavy = Color(0xFFD9F99D),
-            bubbleDark = Color(0xFF2F4A12), onBubbleDark = Color(0xFFF7FEE7),
-            mutedOnBubbleDark = Color(0xFFC5DCA0), linkOnBubbleDark = Color(0xFFECFCCB),
-        )
-    }
-
-/** The Dusk colors for [dark] or light, in [palette]'s accent. */
-fun mersalColors(dark: Boolean, palette: AccentPalette): MersalColors {
-    val p = palette.colors
-    return if (dark) {
-        DuskDark.copy(
-            primary = p.textOnDark, onPrimary = p.onAction, action = p.action, onAction = p.onAction,
-            bubbleOut = p.bubbleDark, onBubbleOut = p.onBubbleDark,
-            mutedOnBubbleOut = p.mutedOnBubbleDark, linkOnBubbleOut = p.linkOnBubbleDark,
-        )
-    } else {
-        DuskLight.copy(primary = p.textOnLight, action = p.action, onAction = p.onAction, linkOnBubbleOut = p.linkOnNavy)
-    }
-}
+/** The Dusk colors for [dark] or light. */
+fun mersalColors(dark: Boolean): MersalColors = if (dark) DuskDark else DuskLight
 
 val LocalMersalColors = staticCompositionLocalOf { DuskDark }
 

@@ -83,7 +83,7 @@ fun App(
     }
 
     Localized {
-        MersalTheme(dark, appearance.palette) {
+        MersalTheme(dark) {
             Box(Modifier.fillMaxSize()) {
                 Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
                     BoxWithConstraints(Modifier.padding(inner)) {
