@@ -563,8 +563,8 @@ object ArabicStrings : Strings {
     override val receivedFiles = "الملفات المستلمة"
     override val changeFolder = "تغيير"
     override val resetFolder = "استعادة الافتراضي"
-    override val downloadsMersal = "التنزيلات › Mersal"
-    override val onMyIphoneMersal = "على الـ iPhone › Mersal"
+    override val downloadsMersal = "التنزيلات ‹ Mersal"
+    override val onMyIphoneMersal = "على الـ iPhone ‹ Mersal"
     override fun folderPickFailed(detail: String) = "تعذّر فتح منتقي المجلدات: ${isolate(detail)}"
     override fun saveFolderUnavailable(default: String) =
         "المجلد المختار لم يعد متاحاً. ستُحفظ الملفات في ${isolate(default)} بدلاً منه."
