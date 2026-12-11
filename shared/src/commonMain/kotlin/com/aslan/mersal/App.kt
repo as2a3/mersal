@@ -37,6 +37,8 @@ import com.aslan.mersal.ui.Splash
 import com.aslan.mersal.ui.CalmHome
 import com.aslan.mersal.ui.OrbitHome
 import com.aslan.mersal.ui.theme.AppAppearance
+import com.aslan.mersal.platform.NoSaveFolder
+import com.aslan.mersal.platform.SaveFolder
 import com.aslan.mersal.ui.theme.HomeStyle
 import com.aslan.mersal.ui.theme.MersalTheme
 import com.aslan.mersal.ui.theme.ThemeMode
@@ -47,6 +49,7 @@ import com.aslan.mersal.ui.theme.Spacing
 fun App(
     vm: MersalViewModel,
     picker: FilePicker,
+    saveFolder: SaveFolder = NoSaveFolder,
     backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> },
 ) {
     val controller = vm.controller
@@ -106,7 +109,7 @@ fun App(
                                 Box(Modifier.weight(1f).fillMaxHeight()) {
                                     val open = selected
                                     when {
-                                        settings -> SettingsScreen(controller, onBack = { settings = false })
+                                        settings -> SettingsScreen(controller, saveFolder, onBack = { settings = false })
                                         open != null -> ThreadView(vm, open, picker, onBack = null, wide = true)
                                         else -> NoThread()
                                     }
@@ -115,7 +118,7 @@ fun App(
                         } else {
                             val open = selected
                             when {
-                                settings -> SettingsScreen(controller, onBack = { settings = false })
+                                settings -> SettingsScreen(controller, saveFolder, onBack = { settings = false })
                                 open != null -> ThreadView(vm, open, picker, onBack = { vm.select(null) }, wide = false)
                                 else -> Home(appearance.style, vm, picker, wide = false, onOpen = vm::select, onOpenSettings = { settings = true })
                             }

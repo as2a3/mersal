@@ -31,11 +31,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.aslan.mersal.i18n.AppLanguage
 import com.aslan.mersal.i18n.AppLocale
 import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.node.NodeController
+import com.aslan.mersal.platform.SaveFolder
 import com.aslan.mersal.transfer.ReceivePolicy
 import com.aslan.mersal.ui.components.PrimaryButton
 import com.aslan.mersal.ui.components.MersalCard
@@ -46,7 +48,7 @@ import com.aslan.mersal.ui.theme.Spacing
 import com.aslan.mersal.ui.theme.mersalColors
 
 @Composable
-fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
+fun SettingsScreen(c: NodeController, saveFolder: SaveFolder, onBack: () -> Unit) {
     val current by c.localName.collectAsState()
     val policy by c.policy.collectAsState()
     var name by remember(current) { mutableStateOf(current) }
@@ -96,6 +98,7 @@ fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
                     ChoiceRow(label, selected = policy == p, onClick = { c.setPolicy(p) })
                 }
             }
+            ReceivedFilesSection(saveFolder)
             AppearanceSection()
             SectionHeader(s.language, Modifier.padding(top = Spacing.sm, start = Spacing.xs))
             MersalCard(Modifier.fillMaxWidth().selectableGroup(), padding = PaddingValues(Spacing.sm)) {
@@ -106,6 +109,36 @@ fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
                     AppLanguage.Arabic to "العربية",
                 ).forEach { (l, label) ->
                     ChoiceRow(label, selected = language == l, onClick = { AppLocale.set(l) })
+                }
+            }
+        }
+    }
+}
+
+/** Where received files go, with Change and (when a folder was chosen) Reset to default. */
+@Composable
+private fun ReceivedFilesSection(saveFolder: SaveFolder) {
+    val state by saveFolder.state.collectAsState()
+    val colors = mersalColors
+    val s = LocalStrings.current
+    SectionHeader(s.receivedFiles, Modifier.padding(top = Spacing.sm, start = Spacing.xs))
+    MersalCard(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("📁", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(end = Spacing.sm))
+            Text(
+                state.customName?.let { displaySafe(it, 200) } ?: saveFolder.defaultLabel,
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+            )
+        }
+        Spacer(Modifier.size(Spacing.md))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PrimaryButton(onClick = saveFolder::choose) { Text(s.changeFolder) }
+            if (!state.isDefault) {
+                TextButton(onClick = saveFolder::reset, shape = MersalShapes.button, modifier = Modifier.padding(start = Spacing.sm)) {
+                    Text(s.resetFolder, style = MaterialTheme.typography.labelLarge, color = colors.primary)
                 }
             }
         }

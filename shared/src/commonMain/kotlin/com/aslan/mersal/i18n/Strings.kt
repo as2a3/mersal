@@ -124,6 +124,13 @@ interface Strings {
     val deviceName: String
     val saveName: String
     val whoCanSend: String
+    val receivedFiles: String
+    val changeFolder: String
+    val resetFolder: String
+    val downloadsMersal: String
+    val onMyIphoneMersal: String
+    fun folderPickFailed(detail: String): String
+    fun saveFolderUnavailable(default: String): String
     val policyAsk: String
     val policyOnlyMine: String
     val language: String
@@ -296,6 +303,14 @@ object EnglishStrings : Strings {
     override val deviceName = "Device name"
     override val saveName = "Save name"
     override val whoCanSend = "Who can send to this device"
+    override val receivedFiles = "Received files"
+    override val changeFolder = "Change"
+    override val resetFolder = "Reset to default"
+    override val downloadsMersal = "Downloads › Mersal"
+    override val onMyIphoneMersal = "On My iPhone › Mersal"
+    override fun folderPickFailed(detail: String) = "Couldn't open the folder picker: $detail"
+    override fun saveFolderUnavailable(default: String) =
+        "The chosen folder is no longer available. Files are saved to $default instead."
     override val policyAsk = "Ask me for unknown devices"
     override val policyOnlyMine = "Only my paired devices"
     override val language = "Language"
@@ -545,6 +560,14 @@ object ArabicStrings : Strings {
     override val deviceName = "اسم الجهاز"
     override val saveName = "حفظ الاسم"
     override val whoCanSend = "من يمكنه الإرسال إلى هذا الجهاز"
+    override val receivedFiles = "الملفات المستلمة"
+    override val changeFolder = "تغيير"
+    override val resetFolder = "استعادة الافتراضي"
+    override val downloadsMersal = "التنزيلات › Mersal"
+    override val onMyIphoneMersal = "على الـ iPhone › Mersal"
+    override fun folderPickFailed(detail: String) = "تعذّر فتح منتقي المجلدات: ${isolate(detail)}"
+    override fun saveFolderUnavailable(default: String) =
+        "المجلد المختار لم يعد متاحاً. ستُحفظ الملفات في ${isolate(default)} بدلاً منه."
     override val policyAsk = "اسألني عند الإرسال من أجهزة غير معروفة"
     override val policyOnlyMine = "أجهزتي المقترنة فقط"
     override val language = "اللغة"
