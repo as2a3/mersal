@@ -44,9 +44,9 @@ data class Appearance(
     }
 }
 
-/** Where the appearance choices are kept between launches. */
-interface AppearanceStore {
-    /** The stored text ([Appearance.encode]'s form), or null if none. Must not throw. */
+/** A small piece of text kept between launches, such as the appearance choices. */
+interface TextStore {
+    /** The stored text, or null if none. Must not throw. */
     fun load(): String?
 
     /** Best effort: a failed write is ignored (the choice still applies until the app quits). */
@@ -55,16 +55,16 @@ interface AppearanceStore {
 
 /**
  * The process-wide appearance, like [com.aslan.mersal.i18n.AppLocale] for the language. Call
- * [init] once at startup with the platform's [AppearanceStore]; until then (and in tests) it is
+ * [init] once at startup with the platform's [TextStore]; until then (and in tests) it is
  * the default and nothing is saved.
  */
 object AppAppearance {
     private val _current = MutableStateFlow(Appearance())
-    private var store: AppearanceStore? = null
+    private var store: TextStore? = null
 
     val current: StateFlow<Appearance> = _current.asStateFlow()
 
-    fun init(store: AppearanceStore) {
+    fun init(store: TextStore) {
         this.store = store
         _current.value = Appearance.decode(store.load())
     }
@@ -80,7 +80,7 @@ object AppAppearance {
         try {
             store?.save(_current.value.encode())
         } catch (_: Exception) {
-            // Best effort; see AppearanceStore.save.
+            // Best effort; see TextStore.save.
         }
     }
 }

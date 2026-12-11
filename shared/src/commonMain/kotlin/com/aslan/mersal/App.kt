@@ -26,6 +26,8 @@ import com.aslan.mersal.i18n.Localized
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.ui.DeviceList
 import com.aslan.mersal.ui.NoThread
+import com.aslan.mersal.ui.AppOnboarding
+import com.aslan.mersal.ui.Onboarding
 import com.aslan.mersal.ui.ThreadView
 import com.aslan.mersal.ui.IncomingDialog
 import com.aslan.mersal.ui.MersalViewModel
@@ -58,6 +60,7 @@ fun App(
     val incoming by controller.incomingPrompt.collectAsState()
 
     val selected by vm.selected.collectAsState()
+    val onboarded by AppOnboarding.seen.collectAsState()
     val appearance by AppAppearance.current.collectAsState()
     val dark = when (appearance.mode) {
         ThemeMode.System -> isSystemInDarkTheme()
@@ -121,6 +124,8 @@ fun App(
                 }
                 pairing?.let { PairingDialog(it) }
                 incoming?.let { IncomingDialog(it) }
+                // First launch only: the intro, under the splash until it fades.
+                if (!onboarded) Onboarding(onDone = AppOnboarding::finish, backHandler = backHandler)
                 if (splash) Splash(onFinished = { splash = false })
             }
         }

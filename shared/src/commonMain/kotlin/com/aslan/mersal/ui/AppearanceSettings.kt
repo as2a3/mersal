@@ -90,7 +90,7 @@ private fun Label(text: String) {
 
 /** A row of equal choices, the selected one filled. */
 @Composable
-private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     val c = mersalColors
     Row(
         Modifier
@@ -151,7 +151,7 @@ private fun StyleCard(style: HomeStyle, name: String, hint: String, selected: Bo
 
 /** A tiny drawing of each style: list rows, rings around a dot, one big block over chips. */
 @Composable
-private fun StylePreview(style: HomeStyle, modifier: Modifier) {
+internal fun StylePreview(style: HomeStyle, modifier: Modifier) {
     val c = mersalColors
     Canvas(modifier.clip(MersalShapes.tile).background(c.sidebar)) {
         val w = size.width
@@ -189,7 +189,7 @@ private fun StylePreview(style: HomeStyle, modifier: Modifier) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Swatches(selected: AccentPalette, onSelect: (AccentPalette) -> Unit) {
+internal fun Swatches(selected: AccentPalette, onSelect: (AccentPalette) -> Unit) {
     val c = mersalColors
     val s = LocalStrings.current
     FlowRow(

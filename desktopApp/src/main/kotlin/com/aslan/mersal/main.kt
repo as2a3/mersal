@@ -22,7 +22,8 @@ import com.aslan.mersal.discovery.lanBindAddress
 import com.aslan.mersal.i18n.AppLocale
 import com.aslan.mersal.i18n.FileLanguageStore
 import com.aslan.mersal.ui.theme.AppAppearance
-import com.aslan.mersal.ui.theme.FileAppearanceStore
+import com.aslan.mersal.ui.theme.FileTextStore
+import com.aslan.mersal.ui.AppOnboarding
 import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.i18n.Localized
 import com.aslan.mersal.i18n.stringsFor
@@ -88,7 +89,8 @@ private fun desktopDiscovery(): Discovery =
 fun main() {
     val home = System.getProperty("user.home")
     AppLocale.init(FileLanguageStore(File(home, ".mersal/language")))
-    AppAppearance.init(FileAppearanceStore(File(home, ".mersal/appearance")))
+    AppAppearance.init(FileTextStore(File(home, ".mersal/appearance")))
+    AppOnboarding.init(FileTextStore(File(home, ".mersal/onboarding")))
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val hostName = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Desktop"
     val node = MersalNode(

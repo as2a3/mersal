@@ -15,7 +15,7 @@ class AppearanceTest {
         AppAppearance.init(MemoryStore())
     }
 
-    private class MemoryStore(var text: String? = null) : AppearanceStore {
+    private class MemoryStore(var text: String? = null) : TextStore {
         override fun load() = text
         override fun save(text: String) {
             this.text = text

@@ -86,6 +86,20 @@ interface Strings {
     val nothingReceivedYet: String
     fun moreDevices(count: Int): String
 
+    // --- Onboarding ---
+    val onboardingSkip: String
+    val onboardingNext: String
+    val onboardingStart: String
+    val intro1Title: String
+    val intro1Body: String
+    val intro2Title: String
+    val intro2Body: String
+    val intro3Title: String
+    val intro3Body: String
+    val intro4Title: String
+    val intro4Body: String
+    fun pageOf(page: Int, count: Int): String
+
     // --- Dialogs ---
     fun pairWith(peer: String): String
     fun replacesPairing(peer: String): String
@@ -251,6 +265,19 @@ object EnglishStrings : Strings {
     override val recentlyReceived = "Recently received"
     override val nothingReceivedYet = "Nothing received yet"
     override fun moreDevices(count: Int) = "+$count more"
+
+    override val onboardingSkip = "Skip"
+    override val onboardingNext = "Next"
+    override val onboardingStart = "Get started"
+    override val intro1Title = "Send anything to your devices"
+    override val intro1Body = "Files, photos, text and links go straight between your phone and computer on the same Wi-Fi. No account, no internet."
+    override val intro2Title = "Pair once"
+    override val intro2Body = "Open Mersal on both devices, tap Pair and check that the same code shows on both. From then on, they know each other."
+    override val intro3Title = "It stays between your devices"
+    override val intro3Body = "Everything travels encrypted, directly from one device to the other. Nothing is uploaded anywhere."
+    override val intro4Title = "Make it yours"
+    override val intro4Body = "Pick light or dark, how your home screen looks and its color. You can change this later in Settings."
+    override fun pageOf(page: Int, count: Int) = "Page $page of $count"
     override fun platformName(platform: String) = displaySafe(platform, 20)
 
     override fun pairWith(peer: String) = "Pair with ${peer(peer)}"
@@ -478,6 +505,19 @@ object ArabicStrings : Strings {
     override val recentlyReceived = "المستلَمة مؤخراً"
     override val nothingReceivedYet = "لم يُستلَم شيء بعد"
     override fun moreDevices(count: Int) = "+⁦$count⁩ أخرى"
+
+    override val onboardingSkip = "تخطٍّ"
+    override val onboardingNext = "التالي"
+    override val onboardingStart = "ابدأ"
+    override val intro1Title = "أرسل أي شيء إلى أجهزتك"
+    override val intro1Body = "ملفات وصور ونصوص وروابط تنتقل مباشرة بين هاتفك وحاسوبك على شبكة الواي فاي نفسها. بلا حساب وبلا إنترنت."
+    override val intro2Title = "اقترن مرة واحدة"
+    override val intro2Body = "افتح مرسال على الجهازين، واضغط «اقتران»، وتأكد أن الرمز نفسه يظهر على كليهما. بعدها يتعرّف كلٌّ منهما على الآخر."
+    override val intro3Title = "يبقى بين أجهزتك"
+    override val intro3Body = "ينتقل كل شيء مشفّراً من جهاز إلى آخر مباشرة، ولا يُرفع أي شيء إلى أي مكان."
+    override val intro4Title = "اجعله على ذوقك"
+    override val intro4Body = "اختر الوضع الفاتح أو الداكن، وشكل شاشتك الرئيسية ولونها. يمكنك تغيير ذلك لاحقاً من الإعدادات."
+    override fun pageOf(page: Int, count: Int) = "الصفحة ⁦$page⁩ من ⁦$count⁩"
     override fun platformName(platform: String) = when (platform.lowercase()) {
         "android" -> "أندرويد"
         "ios" -> "iOS"

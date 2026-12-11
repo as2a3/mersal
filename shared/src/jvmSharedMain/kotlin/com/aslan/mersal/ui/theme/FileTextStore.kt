@@ -2,8 +2,8 @@ package com.aslan.mersal.ui.theme
 
 import java.io.File
 
-/** Keeps the appearance choices as one line of text in [file] (e.g. `~/.mersal/appearance`). */
-class FileAppearanceStore(private val file: File) : AppearanceStore {
+/** Keeps a line of text in [file] (e.g. `~/.mersal/appearance`). */
+class FileTextStore(private val file: File) : TextStore {
     override fun load(): String? =
         try {
             if (file.isFile) file.readText() else null
@@ -21,7 +21,7 @@ class FileAppearanceStore(private val file: File) : AppearanceStore {
                 tmp.delete()
             }
         } catch (_: Exception) {
-            // Best effort (see AppearanceStore.save).
+            // Best effort (see TextStore.save).
         }
     }
 }
