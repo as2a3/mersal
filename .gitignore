@@ -19,3 +19,7 @@ captures
 node_modules/
 
 .superpowers/
+
+# Editor and IDE output (VS Code Java/Kotlin extension)
+.vscode/
+**/bin/
