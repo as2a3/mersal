@@ -20,6 +20,7 @@ import com.aslan.mersal.ui.theme.FileTextStore
 import com.aslan.mersal.ui.AppOnboarding
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.PlatformActions
+import com.aslan.mersal.storage.AndroidSaveFolder
 import com.aslan.mersal.ui.MersalViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -43,7 +44,9 @@ private class AppActions(private val app: Application) : PlatformActions {
     override val revealFileLabel get() = AppLocale.strings.open
 
     override fun revealFile(path: String) {
-        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(path))
+        // Files saved since the folder setting are content URIs; older ones are plain paths.
+        val uri = if (path.startsWith("content://")) Uri.parse(path)
+        else FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(path))
         val mime = app.contentResolver.getType(uri) ?: "*/*"
         app.startActivity(
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
@@ -60,9 +63,12 @@ private class AppActions(private val app: Application) : PlatformActions {
 class MersalApp : Application() {
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    val saveFolder: AndroidSaveFolder by lazy { AndroidSaveFolder(this, FileTextStore(File(filesDir, "save_location"))) }
+
     val node: MersalNode by lazy {
-        val saveDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Mersal")
-        MersalNode(filesDir, saveDir, "android", Build.MODEL, NsdDiscovery(this), appScope)
+        // Where files went before the folder setting; still the FileProvider root for opening them.
+        val legacyDir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir, "Mersal")
+        MersalNode(filesDir, legacyDir, "android", Build.MODEL, NsdDiscovery(this), appScope, fileSinkFactory = saveFolder::sink)
     }
 
     val viewModel: MersalViewModel by lazy { MersalViewModel(node, AppActions(this), appScope) }
@@ -73,6 +79,8 @@ class MersalApp : Application() {
         AppAppearance.init(FileTextStore(File(filesDir, "appearance")))
         AppOnboarding.init(FileTextStore(File(filesDir, "onboarding")))
         val vm = viewModel // collecting starts before the node does
+        saveFolder.onDropped = { vm.reportInfo(AppLocale.strings.saveFolderUnavailable(saveFolder.defaultLabel)) }
+        saveFolder.onError = vm::reportError
         // Not yet started at this point; ON_START follows when an activity becomes visible.
         val foreground = MutableStateFlow(false)
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

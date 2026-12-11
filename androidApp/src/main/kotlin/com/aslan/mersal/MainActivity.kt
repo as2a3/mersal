@@ -41,6 +41,12 @@ class MainActivity : ComponentActivity() {
         cb?.invoke(uris.mapNotNull { toOutgoing(it) })
     }
 
+    private val treePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        (application as MersalApp).saveFolder.onPicked(uri)
+    }
+
+    private val launchTreePicker: () -> Unit = { treePicker.launch(null) }
+
     private val filePicker = FilePicker { cb ->
         onPicked = cb
         picker.launch(arrayOf("*/*"))
@@ -73,10 +79,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        vm = (application as MersalApp).viewModel
+        val app = application as MersalApp
+        vm = app.viewModel
+        app.saveFolder.launcher = launchTreePicker
         setContent {
-            App(vm, filePicker) { enabled, onBack -> BackHandler(enabled = enabled, onBack = onBack) }
+            App(vm, filePicker, app.saveFolder) { enabled, onBack -> BackHandler(enabled = enabled, onBack = onBack) }
         }
+    }
+
+    override fun onDestroy() {
+        val folder = (application as MersalApp).saveFolder
+        // Only drop the launcher if it is still this activity's (another may have set its own).
+        if (folder.launcher === launchTreePicker) folder.launcher = null
+        super.onDestroy()
     }
 }
 
