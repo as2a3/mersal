@@ -60,7 +60,7 @@ struct ShareView: View {
                         Text(L10n.sending(peer: device))
                             .font(.headline)
                             .foregroundStyle(Dusk.onBackground)
-                        GradientProgressBar(value: progress)
+                        ProgressBar(value: progress)
                         Text(progress, format: .percent.precision(.fractionLength(0)))
                             .font(.footnote).foregroundStyle(Dusk.muted).monospacedDigit()
                         Button(L10n.cancel, role: .cancel) { model.finish(sent: false) }
@@ -199,7 +199,7 @@ private struct Message: View {
                     Text(title).font(.headline).foregroundStyle(Dusk.onBackground).multilineTextAlignment(.center)
                     Text(detail).multilineTextAlignment(.center).foregroundStyle(Dusk.muted)
                     Button(L10n.close, action: close)
-                        .buttonStyle(GradientButtonStyle())
+                        .buttonStyle(PrimaryButtonStyle())
                         .padding(.top, Dusk.Space.sm)
                 }
                 .frame(maxWidth: .infinity)

@@ -10,9 +10,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
 import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.discovery.DnsSdDiscovery
 import com.aslan.mersal.discovery.JmDnsDiscovery
@@ -130,6 +132,8 @@ fun main() {
                 },
                 title = appName,
                 icon = icon,
+                // Wide enough for the device list and the open thread side by side.
+                state = rememberWindowState(size = DpSize(1100.dp, 720.dp)),
             ) {
                 App(vm, desktopPicker)
             }

@@ -344,7 +344,7 @@ class ShareSessionTest {
 
                 // The session stays usable.
                 assertNull(send(session, listOf(ShareItem.textItem("after cancel"))))
-                awaitMain("text") { peerEvents.value.firstOrNull { it == NodeEvent.Received("Phone", ReceivedItem.Text("after cancel")) } }
+                awaitMain("text") { peerEvents.value.firstOrNull { it is NodeEvent.Received && it.from == "Phone" && it.item == ReceivedItem.Text("after cancel") } }
             } finally {
                 session.close()
             }

@@ -117,7 +117,7 @@ internal class IncomingHandler(private val node: MersalNode) {
             return node.emit(NodeEvent.Error(NodeError.SaveReceivedFailed(name, e.message)))
         }
         when (result) {
-            is TransferResult.Received -> result.items.forEach { node.emit(NodeEvent.Received(name, it)) }
+            is TransferResult.Received -> result.items.forEach { node.emit(NodeEvent.Received(name, it, hello.deviceId)) }
             is TransferResult.Failed -> node.emit(NodeEvent.Error(NodeError.ReceiveFailed(name, result.reason)))
             is TransferResult.Rejected, is TransferResult.Sent -> Unit // Our own decision; nothing to report.
         }

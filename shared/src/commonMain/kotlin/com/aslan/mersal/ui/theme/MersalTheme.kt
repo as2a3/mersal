@@ -29,6 +29,15 @@ object Spacing {
 
     /** Content is capped at this width and centered on wide windows. */
     val maxContentWidth = 720.dp
+
+    /** At this window width and wider, the device list and the open thread sit side by side. */
+    val twoPaneMinWidth = 840.dp
+
+    /** The device list's width in the two-pane layout. */
+    val sidebarWidth = 300.dp
+
+    /** A message bubble is at most this wide. */
+    val bubbleMaxWidth = 460.dp
 }
 
 /** Corner radii. */
@@ -37,6 +46,10 @@ object Radii {
     val button = 14.dp
     val dialog = 28.dp
     val tile = 12.dp
+    val bubble = 18.dp
+
+    /** The bubble's corner nearest its sender. */
+    val bubbleTail = 6.dp
 }
 
 object MersalShapes {
@@ -45,6 +58,12 @@ object MersalShapes {
     val dialog = RoundedCornerShape(Radii.dialog)
     val tile = RoundedCornerShape(Radii.tile)
     val pill = RoundedCornerShape(percent = 50)
+
+    /** A message from the other device: its tail at the bottom of the start side. */
+    val bubbleIn = RoundedCornerShape(Radii.bubble, Radii.bubble, Radii.bubble, Radii.bubbleTail)
+
+    /** A message from this device: its tail at the bottom of the end side. */
+    val bubbleOut = RoundedCornerShape(Radii.bubble, Radii.bubble, Radii.bubbleTail, Radii.bubble)
 }
 
 private val shapes = Shapes(

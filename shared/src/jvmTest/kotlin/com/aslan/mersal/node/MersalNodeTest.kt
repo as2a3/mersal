@@ -381,7 +381,7 @@ class MersalNodeTest {
         assertEquals("hey", prompt.items.single().text)
         prompt.respond(true)
         val received = b.awaitEvent<NodeEvent.Received>()
-        assertEquals(NodeEvent.Received("Stranger", ReceivedItem.Text("hey")), received)
+        assertEquals(NodeEvent.Received("Stranger", ReceivedItem.Text("hey"), stranger.deviceId), received)
         b.node.incomingPrompt.awaitTrue { it == null }
         assertEquals(TransferResult.Sent(1), result.await())
     }

@@ -8,6 +8,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,7 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -84,7 +84,7 @@ fun MersalCard(
         modifier
             .clip(MersalShapes.card)
             .background(colors.surface)
-            .border(1.dp, colors.outline.copy(alpha = if (colors.isDark) 0.7f else 0.9f), MersalShapes.card)
+            .border(1.dp, colors.divider, MersalShapes.card)
             .padding(padding),
         content = content,
     )
@@ -113,9 +113,9 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier, count: Int? = nul
     }
 }
 
-/** Primary action: brand gradient fill. */
+/** Primary action: filled with [MersalColors.action]. */
 @Composable
-fun GradientButton(
+fun PrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -127,16 +127,13 @@ fun GradientButton(
         enabled = enabled,
         shape = MersalShapes.button,
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
-            contentColor = colors.onPrimary,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = colors.onPrimary.copy(alpha = 0.6f),
+            containerColor = colors.action,
+            contentColor = colors.onAction,
+            disabledContainerColor = colors.outline,
+            disabledContentColor = colors.muted,
         ),
         contentPadding = PaddingValues(horizontal = Spacing.lg + Spacing.xs, vertical = 10.dp),
-        modifier = modifier
-            .heightIn(min = 42.dp)
-            .clip(MersalShapes.button)
-            .background(if (enabled) colors.brand else Brush.linearGradient(listOf(colors.outline, colors.outline))),
+        modifier = modifier.heightIn(min = 44.dp),
         content = content,
     )
 }
@@ -159,7 +156,7 @@ fun TonalButton(
             contentColor = tint,
         ),
         contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = 10.dp),
-        modifier = modifier.heightIn(min = 42.dp),
+        modifier = modifier.heightIn(min = 44.dp),
         content = content,
     )
 }
@@ -174,7 +171,7 @@ fun QuietButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Co
         border = BorderStroke(1.dp, colors.outline),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.muted),
         contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = 10.dp),
-        modifier = modifier.heightIn(min = 42.dp),
+        modifier = modifier.heightIn(min = 44.dp),
         content = content,
     )
 }
@@ -186,18 +183,41 @@ fun glyphFor(platform: String): Glyph = when (platform.lowercase()) {
     else -> Glyph.Desktop
 }
 
-/** Gradient circle with a simple platform glyph. */
+/**
+ * A rounded square with a platform glyph (a desktop when [platform] is unknown) and, when [online]
+ * is set, a dot in the corner: green when reachable, grey when not. [onSidebar] uses the sidebar's
+ * colors.
+ */
 @Composable
-fun DeviceAvatar(platform: String, modifier: Modifier = Modifier, size: Dp = 44.dp, onDark: Boolean = false) {
+fun DeviceAvatar(
+    platform: String?,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    online: Boolean? = null,
+    onSidebar: Boolean = false,
+) {
     val colors = mersalColors
-    Box(
-        modifier
-            .size(size)
-            .clip(MersalShapes.pill)
-            .background(if (onDark) Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.12f))) else colors.brand),
-        contentAlignment = Alignment.Center,
-    ) {
-        PlatformGlyph(glyphFor(platform), Modifier.size(size * 0.5f), if (onDark) Color.White else colors.onPrimary)
+    val plate = if (onSidebar) colors.sidebarSelected else if (colors.isDark) colors.surfaceElevated else colors.sidebar
+    Box(modifier.size(size)) {
+        Box(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(size * 0.32f)).background(plate),
+            contentAlignment = Alignment.Center,
+        ) {
+            PlatformGlyph(glyphFor(platform.orEmpty()), Modifier.size(size * 0.5f), colors.action)
+        }
+        if (online != null) {
+            val ring = if (onSidebar) colors.sidebar else colors.surface
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(12.dp)
+                    .clip(MersalShapes.pill)
+                    .background(ring)
+                    .padding(2.dp)
+                    .clip(MersalShapes.pill)
+                    .background(if (online) colors.success else colors.muted),
+            )
+        }
     }
 }
 
@@ -251,7 +271,7 @@ fun StatusBadge(text: String, tint: Color, modifier: Modifier = Modifier) {
     }
 }
 
-/** Subtle concentric rings in the brand gradient, expanding on a 2.4s cycle. */
+/** Subtle concentric rings in the primary color, expanding on a 2.4s cycle. */
 @Composable
 fun RadarPulse(modifier: Modifier = Modifier, size: Dp = 120.dp) {
     val colors = mersalColors
@@ -264,22 +284,26 @@ fun RadarPulse(modifier: Modifier = Modifier, size: Dp = 120.dp) {
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val maxRadius = this.size.minDimension / 2f
-            val brush = Brush.linearGradient(listOf(colors.primary, colors.primaryEnd))
             for (i in 0 until 3) {
                 val t = (phase + i / 3f) % 1f
                 val radius = maxRadius * (0.25f + 0.75f * t)
-                drawCircle(brush, radius = radius, alpha = (1f - t) * 0.55f, style = Stroke(1.5.dp.toPx()))
+                drawCircle(colors.primary, radius = radius, alpha = (1f - t) * 0.55f, style = Stroke(1.5.dp.toPx()))
             }
-            drawCircle(brush, radius = maxRadius * 0.22f, alpha = 0.18f)
+            drawCircle(colors.primary, radius = maxRadius * 0.22f, alpha = 0.18f)
         }
-        Box(Modifier.size(size * 0.2f).clip(MersalShapes.pill).background(colors.brand))
+        Box(Modifier.size(size * 0.2f).clip(MersalShapes.pill).background(colors.action))
     }
 }
 
-/** Rounded gradient progress bar; [progress] null shows an indeterminate sweep. */
+/** Rounded progress bar in [fill] on [track]; [progress] null shows an indeterminate sweep. */
 @Composable
-fun GradientProgressBar(progress: Float?, modifier: Modifier = Modifier, height: Dp = 8.dp) {
-    val colors = mersalColors
+fun ProgressBar(
+    progress: Float?,
+    modifier: Modifier = Modifier,
+    height: Dp = 6.dp,
+    fill: Color = mersalColors.action,
+    track: Color = mersalColors.surfaceElevated,
+) {
     val animated by animateFloatAsState((progress ?: 0f).coerceIn(0f, 1f), tween(300))
     val sweep = if (progress == null) {
         val transition = rememberInfiniteTransition()
@@ -293,15 +317,14 @@ fun GradientProgressBar(progress: Float?, modifier: Modifier = Modifier, height:
     }
     Canvas(modifier.fillMaxWidth().height(height).clip(MersalShapes.pill)) {
         val radius = CornerRadius(this.size.height / 2f)
-        drawRoundRect(colors.surfaceElevated, cornerRadius = radius)
-        val brush = Brush.horizontalGradient(listOf(colors.primary, colors.primaryEnd))
+        drawRoundRect(track, cornerRadius = radius)
         // Fills from the start edge: the right one in a right-to-left layout.
         scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
             if (progress == null) {
                 val w = this.size.width * 0.35f
-                drawRoundRect(brush, topLeft = Offset(this.size.width * sweep, 0f), size = Size(w, this.size.height), cornerRadius = radius)
+                drawRoundRect(fill, topLeft = Offset(this.size.width * sweep, 0f), size = Size(w, this.size.height), cornerRadius = radius)
             } else if (animated > 0f) {
-                drawRoundRect(brush, size = Size(this.size.width * animated, this.size.height), cornerRadius = radius)
+                drawRoundRect(fill, size = Size(this.size.width * animated, this.size.height), cornerRadius = radius)
             }
         }
     }
@@ -336,12 +359,11 @@ fun FileKind.tint(): Color {
 }
 
 /**
- * Rounded square tinted by [kind], showing [label] (a file extension, or a short glyph for text and
+ * Rounded square tinted by [kind] (or [tint], e.g. on a dark bubble), showing [label] (a file extension, or a short glyph for text and
  * links).
  */
 @Composable
-fun FileTile(kind: FileKind, label: String, modifier: Modifier = Modifier, size: Dp = 44.dp) {
-    val tint = kind.tint()
+fun FileTile(kind: FileKind, label: String, modifier: Modifier = Modifier, size: Dp = 44.dp, tint: Color = kind.tint()) {
     Box(
         modifier
             .size(size)

@@ -29,16 +29,20 @@ import kotlin.test.assertTrue
 
 private class FakeController : NodeController {
     override val localName = MutableStateFlow("me")
-    override val nearby: StateFlow<List<NearbyDevice>> = MutableStateFlow(emptyList())
+    override val nearby = MutableStateFlow<List<NearbyDevice>>(emptyList())
     override val pairingPrompt: StateFlow<PairingPrompt?> = MutableStateFlow(null)
     override val incomingPrompt: StateFlow<IncomingPrompt?> = MutableStateFlow(null)
     override val events = MutableSharedFlow<NodeEvent>(extraBufferCapacity = 100)
     override val policy: StateFlow<ReceivePolicy> = MutableStateFlow(ReceivePolicy.ASK)
     override val activeSends = MutableStateFlow<List<SendProgress>>(emptyList())
     val sent = mutableListOf<Pair<String, List<OutgoingItem>>>()
+    val results = mutableListOf<(Boolean) -> Unit>()
 
     override fun pair(deviceId: String) = Unit
-    override fun send(deviceId: String, items: List<OutgoingItem>) { sent += deviceId to items }
+    override fun send(deviceId: String, items: List<OutgoingItem>, onResult: (Boolean) -> Unit) {
+        sent += deviceId to items
+        results += onResult
+    }
     override fun setPolicy(p: ReceivePolicy) = Unit
     override fun setName(name: String) = Unit
     override fun unpair(deviceId: String) = Unit
@@ -61,6 +65,9 @@ private class RecordingActions : PlatformActions {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MersalViewModelTest {
+    private var clock = 1_000L
+
+    private val MersalViewModel.contents get() = entries.value.map { it.content }
     @Test
     fun fileActionsAreEmptyByDefaultAndExposedWhenOffered() = runTest {
         val (_, a, vm) = setup()
@@ -82,25 +89,25 @@ class MersalViewModelTest {
     private fun TestScope.setup(): Triple<FakeController, RecordingActions, MersalViewModel> {
         val c = FakeController()
         val a = RecordingActions()
-        return Triple(c, a, MersalViewModel(c, a, backgroundScope) { EnglishStrings })
+        return Triple(c, a, MersalViewModel(c, a, backgroundScope, { EnglishStrings }, { clock }))
     }
 
     @Test
     fun receivedTextIsCopiedNotOpened() = runTest(UnconfinedTestDispatcher()) {
         val (c, a, vm) = setup()
-        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("hi")))
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("hi"), "dev-x"))
         assertEquals(listOf("hi"), a.copied)
         assertTrue(a.links.isEmpty())
-        assertEquals(listOf<ReceivedItem>(ReceivedItem.Text("hi")), vm.received.value)
+        assertEquals(listOf<EntryContent>(EntryContent.Text("hi")), vm.contents)
     }
 
     @Test
     fun receivedLinkIsNotOpenedAutomatically() = runTest(UnconfinedTestDispatcher()) {
         val (c, a, vm) = setup()
-        c.events.emit(NodeEvent.Received("x", ReceivedItem.Link("https://a.b")))
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Link("https://a.b"), "dev-x"))
         assertTrue(a.links.isEmpty())
         assertTrue(a.copied.isEmpty())
-        assertEquals(1, vm.received.value.size)
+        assertEquals(1, vm.entries.value.size)
     }
 
     @Test
@@ -138,13 +145,108 @@ class MersalViewModelTest {
     }
 
     @Test
-    fun receivedListCapsAt50NewestFirst() = runTest(UnconfinedTestDispatcher()) {
+    fun historyKeepsTheNewestOldestFirst() = runTest(UnconfinedTestDispatcher()) {
         val (c, _, vm) = setup()
-        repeat(60) { c.events.emit(NodeEvent.Received("x", ReceivedItem.Link("https://a.b/$it"))) }
-        val r = vm.received.value
-        assertEquals(50, r.size)
-        assertEquals(ReceivedItem.Link("https://a.b/59"), r.first())
-        assertEquals(ReceivedItem.Link("https://a.b/10"), r.last())
+        repeat(MAX_HISTORY + 10) { c.events.emit(NodeEvent.Received("x", ReceivedItem.Link("https://a.b/$it"), "dev-x")) }
+        val r = vm.contents
+        assertEquals(MAX_HISTORY, r.size)
+        assertEquals(EntryContent.Link("https://a.b/10"), r.first())
+        assertEquals(EntryContent.Link("https://a.b/${MAX_HISTORY + 9}"), r.last())
+        val ids = vm.entries.value.map { it.id }
+        assertEquals(ids.sorted().distinct(), ids)
+    }
+
+    @Test
+    fun receivedItemsGoToTheirSendersThread() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        clock = 5_000L
+        c.events.emit(NodeEvent.Received("Laptop", ReceivedItem.File("/d/a.pdf", "a.pdf", 12), "lap"))
+        c.events.emit(NodeEvent.Received("Phone", ReceivedItem.Text("hi"), "pho"))
+        val (file, text) = vm.entries.value
+        assertEquals("lap", file.deviceId)
+        assertEquals("Laptop", file.peerName)
+        assertEquals(Direction.In, file.direction)
+        assertEquals(EntryContent.Files(listOf(FileRef("a.pdf", 12, "/d/a.pdf"))), file.content)
+        assertEquals(5_000L, file.atMillis)
+        assertNull(file.delivery)
+        assertEquals("pho", text.deviceId)
+    }
+
+    @Test
+    fun sendsShowInTheThreadAndTrackDelivery() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        vm.sendText("d", "hello")
+        vm.sendText("d", "https://a.b")
+        vm.sendFiles("d") { pick ->
+            pick(listOf(OutgoingItem.File("a.jpg", 10, "image/jpeg") { error("unused") }, OutgoingItem.File("b.jpg", 20, "image/jpeg") { error("unused") }))
+        }
+        vm.sendFiles("d") { pick -> pick(emptyList()) }
+        val out = vm.entries.value
+        assertEquals(
+            listOf(
+                EntryContent.Text("hello"),
+                EntryContent.Link("https://a.b"),
+                EntryContent.Files(listOf(FileRef("a.jpg", 10), FileRef("b.jpg", 20))),
+            ),
+            out.map { it.content },
+        )
+        assertTrue(out.all { it.direction == Direction.Out && it.delivery == Delivery.Sending && it.deviceId == "d" })
+        assertEquals(3, c.sent.size)
+
+        c.results[0](true)
+        c.results[2](false)
+        assertEquals(
+            listOf(Delivery.Delivered, Delivery.Sending, Delivery.Failed),
+            vm.entries.value.map { it.delivery },
+        )
+    }
+
+    @Test
+    fun unreadCountsUntilTheThreadIsOpen() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        c.nearby.value = listOf(NearbyDevice("lap", "Laptop", "desktop", paired = true))
+        c.events.emit(NodeEvent.Received("Laptop", ReceivedItem.Text("1"), "lap"))
+        c.events.emit(NodeEvent.Received("Laptop", ReceivedItem.Text("2"), "lap"))
+        assertEquals(2, vm.devices.value.single().unread)
+
+        vm.select("lap")
+        assertEquals("lap", vm.selected.value)
+        assertEquals(0, vm.devices.value.single().unread)
+        // While it is open, new messages are read at once.
+        c.events.emit(NodeEvent.Received("Laptop", ReceivedItem.Text("3"), "lap"))
+        assertEquals(0, vm.devices.value.single().unread)
+
+        vm.select(null)
+        c.events.emit(NodeEvent.Received("Laptop", ReceivedItem.Text("4"), "lap"))
+        assertEquals(1, vm.devices.value.single().unread)
+        // Our own messages never count.
+        vm.sendText("lap", "reply")
+        assertEquals(1, vm.devices.value.single().unread)
+    }
+
+    @Test
+    fun devicesListMineByActivityThenNewNearby() = runTest(UnconfinedTestDispatcher()) {
+        val (c, _, vm) = setup()
+        c.nearby.value = listOf(
+            NearbyDevice("a", "Alpha", "desktop", paired = true),
+            NearbyDevice("b", "Beta", "android", paired = true),
+            NearbyDevice("z", "Zed", "ios", paired = false),
+            NearbyDevice("n", "New", "ios", paired = false),
+        )
+        c.events.emit(NodeEvent.Received("Beta", ReceivedItem.Text("hi"), "b"))
+        c.events.emit(NodeEvent.Received("Stranger", ReceivedItem.Text("hey"), "s"))
+        assertEquals(listOf("s", "b", "a", "n", "z"), vm.devices.value.map { it.deviceId })
+
+        // A device that leaves keeps its row (and what was last seen of it), now not nearby.
+        c.nearby.value = c.nearby.value.filter { it.deviceId != "a" }
+        val alpha = vm.devices.value.single { it.deviceId == "a" }
+        assertEquals(false, alpha.nearby)
+        assertEquals(true, alpha.paired)
+        assertEquals("Alpha", alpha.name)
+        val stranger = vm.devices.value.single { it.deviceId == "s" }
+        assertEquals("Stranger", stranger.name)
+        assertEquals(false, stranger.paired)
+        assertNull(stranger.platform)
     }
 
     @Test
@@ -167,15 +269,15 @@ class MersalViewModelTest {
     fun clipboardFailureIsReportedAndLaterEventsStillHandled() = runTest(UnconfinedTestDispatcher()) {
         val (c, a, vm) = setup()
         a.failCopy = true
-        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("hi")))
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("hi"), "dev-x"))
         assertTrue(vm.messages.value!!.contains("clipboard unavailable"), vm.messages.value)
-        assertEquals(listOf<ReceivedItem>(ReceivedItem.Text("hi")), vm.received.value)
+        assertEquals(listOf<EntryContent>(EntryContent.Text("hi")), vm.contents)
 
         a.failCopy = false
-        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("again")))
+        c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("again"), "dev-x"))
         c.events.emit(NodeEvent.Error(NodeError.Unexpected("later")))
         assertEquals(listOf("again"), a.copied)
-        assertEquals(2, vm.received.value.size)
+        assertEquals(2, vm.entries.value.size)
         assertEquals("later", vm.messages.value)
     }
 
@@ -198,12 +300,12 @@ class MersalViewModelTest {
         val (c, _, vm) = setup()
         assertEquals(emptyList(), vm.sendStatus.value)
         c.activeSends.value = listOf(SendProgress("t1", "d1", "Laptop", 0, 200))
-        assertEquals(listOf(SendStatus("Laptop", 0)), vm.sendStatus.value)
+        assertEquals(listOf(SendStatus("Laptop", 0, "d1")), vm.sendStatus.value)
         c.activeSends.value = listOf(
             SendProgress("t1", "d1", "Laptop", 50, 200),
             SendProgress("t2", "d2", "Phone", 0, 0),
         )
-        assertEquals(listOf(SendStatus("Laptop", 25), SendStatus("Phone", null)), vm.sendStatus.value)
+        assertEquals(listOf(SendStatus("Laptop", 25, "d1"), SendStatus("Phone", null, "d2")), vm.sendStatus.value)
         c.activeSends.value = emptyList()
         assertEquals(emptyList(), vm.sendStatus.value)
     }
@@ -220,7 +322,7 @@ class MersalViewModelTest {
     fun messagesFollowTheLanguage() = runTest(UnconfinedTestDispatcher()) {
         val c = FakeController()
         var strings: com.aslan.mersal.i18n.Strings = EnglishStrings
-        val vm = MersalViewModel(c, RecordingActions(), backgroundScope) { strings }
+        val vm = MersalViewModel(c, RecordingActions(), backgroundScope, strings = { strings })
         c.events.emit(NodeEvent.Sent("Laptop", 3))
         assertEquals("Sent 3 items to Laptop", vm.info.value)
         strings = ArabicStrings

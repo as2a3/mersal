@@ -47,7 +47,8 @@ data class SendProgress(
 )
 
 sealed interface NodeEvent {
-    data class Received(val from: String, val item: ReceivedItem) : NodeEvent
+    /** [item] arrived from [from] (its display name), the device [deviceId]. */
+    data class Received(val from: String, val item: ReceivedItem, val deviceId: String) : NodeEvent
 
     data class Sent(val to: String, val count: Int) : NodeEvent
 
@@ -77,7 +78,11 @@ interface NodeController {
 
     fun pair(deviceId: String)
 
-    fun send(deviceId: String, items: List<OutgoingItem>)
+    /**
+     * Sends [items] to [deviceId]. The outcome is reported through [events]; [onResult] is also
+     * called once with whether the items were delivered, unless the node shuts down first.
+     */
+    fun send(deviceId: String, items: List<OutgoingItem>, onResult: (delivered: Boolean) -> Unit = {})
 
     fun setPolicy(p: ReceivePolicy)
 

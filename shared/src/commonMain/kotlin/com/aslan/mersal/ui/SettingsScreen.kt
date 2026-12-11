@@ -37,7 +37,7 @@ import com.aslan.mersal.i18n.AppLocale
 import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.node.NodeController
 import com.aslan.mersal.transfer.ReceivePolicy
-import com.aslan.mersal.ui.components.GradientButton
+import com.aslan.mersal.ui.components.PrimaryButton
 import com.aslan.mersal.ui.components.MersalCard
 import com.aslan.mersal.ui.components.ScreenContainer
 import com.aslan.mersal.ui.components.SectionHeader
@@ -85,7 +85,7 @@ fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.size(Spacing.md))
-                GradientButton(onClick = { c.setName(name) }, enabled = name.isNotBlank()) { Text(s.saveName) }
+                PrimaryButton(onClick = { c.setName(name) }, enabled = name.isNotBlank()) { Text(s.saveName) }
             }
             SectionHeader(s.whoCanSend, Modifier.padding(top = Spacing.sm, start = Spacing.xs))
             MersalCard(Modifier.fillMaxWidth().selectableGroup(), padding = PaddingValues(Spacing.sm)) {

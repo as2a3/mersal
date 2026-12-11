@@ -92,7 +92,7 @@ private object PreviewController : NodeController {
     override val activeSends: StateFlow<List<SendProgress>> = MutableStateFlow(emptyList())
 
     override fun pair(deviceId: String) = Unit
-    override fun send(deviceId: String, items: List<OutgoingItem>) = Unit
+    override fun send(deviceId: String, items: List<OutgoingItem>, onResult: (Boolean) -> Unit) = Unit
     override fun setPolicy(p: ReceivePolicy) = Unit
     override fun setName(name: String) = Unit
     override fun unpair(deviceId: String) = Unit

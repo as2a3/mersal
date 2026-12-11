@@ -38,7 +38,7 @@ import com.aslan.mersal.protocol.ItemKind
 import com.aslan.mersal.protocol.OfferItem
 import com.aslan.mersal.ui.components.FileKind
 import com.aslan.mersal.ui.components.FileTile
-import com.aslan.mersal.ui.components.GradientButton
+import com.aslan.mersal.ui.components.PrimaryButton
 import com.aslan.mersal.ui.components.extensionLabel
 import com.aslan.mersal.ui.components.fileKindOf
 import com.aslan.mersal.ui.theme.MersalShapes
@@ -86,7 +86,7 @@ fun PairingDialog(prompt: PairingPrompt) {
                 }
             }
         },
-        confirmButton = { GradientButton(onClick = { prompt.respond(true) }) { Text(s.match) } },
+        confirmButton = { PrimaryButton(onClick = { prompt.respond(true) }) { Text(s.match) } },
         dismissButton = { TextButton(onClick = { prompt.respond(false) }) { Text(s.cancel) } },
     )
 }
@@ -145,43 +145,11 @@ fun IncomingDialog(prompt: IncomingPrompt) {
                 }
             }
         },
-        confirmButton = { GradientButton(onClick = { prompt.respond(true) }) { Text(s.accept) } },
+        confirmButton = { PrimaryButton(onClick = { prompt.respond(true) }) { Text(s.accept) } },
         dismissButton = { TextButton(onClick = { prompt.respond(false) }) { Text(s.decline) } },
     )
 }
 
-@Composable
-fun SendTextDialog(onSend: (String) -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf("") }
-    val colors = mersalColors
-    val s = LocalStrings.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MersalShapes.dialog,
-        containerColor = colors.surface,
-        title = { Text(s.sendText, style = MaterialTheme.typography.titleLarge) },
-        text = {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.take(MAX_TEXT_CHARS) },
-                shape = MersalShapes.button,
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = colors.outline,
-                    focusedBorderColor = colors.primary,
-                    unfocusedContainerColor = colors.surfaceElevated.copy(alpha = 0.5f),
-                    focusedContainerColor = colors.surfaceElevated.copy(alpha = 0.5f),
-                ),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-            )
-        },
-        confirmButton = {
-            GradientButton(onClick = { onSend(text); onDismiss() }, enabled = text.isNotBlank()) { Text(s.send) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel) } },
-    )
-}
-
-/** A tinted note inside a dialog. */
 @Composable
 private fun Callout(text: String, tint: Color) {
     Text(

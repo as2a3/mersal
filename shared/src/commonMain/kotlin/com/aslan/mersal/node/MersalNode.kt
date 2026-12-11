@@ -245,7 +245,12 @@ class MersalNode(
         launchAction { runPair(it, deviceId) }
     }
 
-    override fun send(deviceId: String, items: List<OutgoingItem>) = launchAction { emit(runSend(it, deviceId, items)) }
+    override fun send(deviceId: String, items: List<OutgoingItem>, onResult: (delivered: Boolean) -> Unit) =
+        launchAction(onFailure = { onResult(false) }) { core ->
+            val outcome = runSend(core, deviceId, items)
+            emit(outcome)
+            onResult(outcome is NodeEvent.Sent)
+        }
 
     /**
      * Like [send], but runs in the caller's coroutine and returns the outcome ([NodeEvent.Sent] or
@@ -401,16 +406,23 @@ class MersalNode(
             ?: discovery.peers.value.firstOrNull { it.advert.deviceId == deviceId }
             ?: lastSeen.value[deviceId]
 
-    /** Runs [block] in the node scope, reporting unexpected failures as [NodeEvent.Error]. */
-    private fun launchAction(block: suspend (NodeCore) -> Unit) {
+    /**
+     * Runs [block] in the node scope, reporting unexpected failures as [NodeEvent.Error]; [onFailure]
+     * runs after such a report (and when the node is not started), not after a cancellation.
+     */
+    private fun launchAction(onFailure: () -> Unit = {}, block: suspend (NodeCore) -> Unit) {
         scope.launch {
-            val c = core ?: return@launch emit(NodeEvent.Error(NodeError.NotStarted))
+            val c = core ?: run {
+                emit(NodeEvent.Error(NodeError.NotStarted))
+                return@launch onFailure()
+            }
             try {
                 block(c)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 emit(NodeEvent.Error(NodeError.Unexpected(e.message ?: e.toString())))
+                onFailure()
             }
         }
     }

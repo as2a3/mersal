@@ -1,7 +1,12 @@
 package com.aslan.mersal
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -15,12 +20,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.aslan.mersal.i18n.Localized
 import com.aslan.mersal.platform.FilePicker
-import com.aslan.mersal.ui.HomeScreen
+import com.aslan.mersal.ui.DeviceList
+import com.aslan.mersal.ui.NoThread
+import com.aslan.mersal.ui.ThreadView
 import com.aslan.mersal.ui.IncomingDialog
 import com.aslan.mersal.ui.MersalViewModel
 import com.aslan.mersal.ui.PairingDialog
 import com.aslan.mersal.ui.SettingsScreen
 import com.aslan.mersal.ui.theme.MersalTheme
+import com.aslan.mersal.ui.theme.Spacing
 
 @Composable
 fun App(
@@ -36,7 +44,7 @@ fun App(
     val pairing by controller.pairingPrompt.collectAsState()
     val incoming by controller.incomingPrompt.collectAsState()
 
-    backHandler(settings) { settings = false }
+    val selected by vm.selected.collectAsState()
 
     LaunchedEffect(message) {
         message?.let {
@@ -55,11 +63,38 @@ fun App(
     Localized {
         MersalTheme {
             Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
-                Box(Modifier.padding(inner)) {
-                    if (settings) {
-                        SettingsScreen(controller, onBack = { settings = false })
+                BoxWithConstraints(Modifier.padding(inner)) {
+                    val wide = maxWidth >= Spacing.twoPaneMinWidth
+                    // Back closes settings, then (on a phone, where it covers the list) the open thread.
+                    backHandler(settings || (!wide && selected != null)) {
+                        if (settings) settings = false else vm.select(null)
+                    }
+                    if (wide) {
+                        Row(Modifier.fillMaxSize()) {
+                            DeviceList(
+                                vm,
+                                sidebar = true,
+                                onOpen = { settings = false; vm.select(it) },
+                                onOpenSettings = { settings = true },
+                                selected = selected.takeUnless { settings },
+                                modifier = Modifier.width(Spacing.sidebarWidth),
+                            )
+                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                val open = selected
+                                when {
+                                    settings -> SettingsScreen(controller, onBack = { settings = false })
+                                    open != null -> ThreadView(vm, open, picker, onBack = null, wide = true)
+                                    else -> NoThread()
+                                }
+                            }
+                        }
                     } else {
-                        HomeScreen(vm, picker, onOpenSettings = { settings = true })
+                        val open = selected
+                        when {
+                            settings -> SettingsScreen(controller, onBack = { settings = false })
+                            open != null -> ThreadView(vm, open, picker, onBack = { vm.select(null) }, wide = false)
+                            else -> DeviceList(vm, sidebar = false, onOpen = vm::select, onOpenSettings = { settings = true })
+                        }
                     }
                 }
             }

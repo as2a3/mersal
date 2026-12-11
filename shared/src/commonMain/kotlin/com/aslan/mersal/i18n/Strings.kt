@@ -19,27 +19,41 @@ interface Strings {
      */
     fun standalone(text: String): String
 
-    // --- Home ---
+    // --- Devices and threads ---
     val settings: String
     val receivingAsk: String
     val receivingOnlyMine: String
-    val nearby: String
-    val received: String
-    val nothingReceived: String
-    val noDevicesFound: String
     val badgePaired: String
-    val badgeNew: String
-    val sendFile: String
-    val sendText: String
     val unpair: String
     val pair: String
     val open: String
-    fun copied(text: String): String
     fun sending(peer: String): String
-    fun sendingPercent(peer: String, percent: Int): String
 
-    /** A peer's platform ("android", "ios", "desktop"), for its device card. */
+    /** A peer's platform ("android", "ios", "desktop"), for its row in the device list. */
     fun platformName(platform: String): String
+
+    // --- Threads ---
+    val devices: String
+    val newNearby: String
+    val lookingForDevices: String
+    val onThisNetwork: String
+    val notNearby: String
+    val notPaired: String
+    val threadEmpty: String
+    val chooseDevice: String
+    val messagePlaceholder: String
+    val attachFiles: String
+    val deviceOptions: String
+    val delivered: String
+    val notDelivered: String
+    val sendingShort: String
+    val copiedToClipboard: String
+    val notNearbyToSend: String
+    fun pairToSend(peer: String): String
+
+    /** A preview of this device's own last message: "You: photo.jpg". [text] is already display-safe. */
+    fun fromYou(text: String): String
+    fun fileCount(count: Int): String
 
     // --- Dialogs ---
     fun pairWith(peer: String): String
@@ -147,20 +161,31 @@ object EnglishStrings : Strings {
     override val settings = "Settings"
     override val receivingAsk = "Receiving: ask me"
     override val receivingOnlyMine = "Receiving: only my devices"
-    override val nearby = "Nearby"
-    override val received = "Received"
-    override val nothingReceived = "Nothing received yet"
-    override val noDevicesFound = "No devices found yet"
     override val badgePaired = "Paired"
-    override val badgeNew = "New"
-    override val sendFile = "Send file"
-    override val sendText = "Send text"
     override val unpair = "Unpair"
     override val pair = "Pair"
     override val open = "Open"
-    override fun copied(text: String) = "Copied: " + displaySafe(text, 80)
     override fun sending(peer: String) = "Sending to ${peer(peer)}…"
-    override fun sendingPercent(peer: String, percent: Int) = "Sending to ${peer(peer)}… $percent%"
+
+    override val devices = "Devices"
+    override val newNearby = "New nearby"
+    override val lookingForDevices = "Looking for devices on this network…"
+    override val onThisNetwork = "On this network"
+    override val notNearby = "Not nearby"
+    override val notPaired = "Not paired"
+    override val threadEmpty = "Nothing here yet. Send a file, some text or a link."
+    override val chooseDevice = "Choose a device to send to"
+    override val messagePlaceholder = "Text or link to send…"
+    override val attachFiles = "Attach files"
+    override val deviceOptions = "Device options"
+    override val delivered = "Delivered"
+    override val notDelivered = "Not delivered"
+    override val sendingShort = "Sending…"
+    override val copiedToClipboard = "Copied to clipboard"
+    override val notNearbyToSend = "This device isn't on the network right now."
+    override fun pairToSend(peer: String) = "Pair with ${peer(peer)} to send to it."
+    override fun fromYou(text: String) = "You: $text"
+    override fun fileCount(count: Int) = if (count == 1) "1 file" else "$count files"
     override fun platformName(platform: String) = displaySafe(platform, 20)
 
     override fun pairWith(peer: String) = "Pair with ${peer(peer)}"
@@ -328,20 +353,32 @@ object ArabicStrings : Strings {
     override val settings = "الإعدادات"
     override val receivingAsk = "الاستلام: اسألني"
     override val receivingOnlyMine = "الاستلام: من أجهزتي فقط"
-    override val nearby = "الأجهزة القريبة"
-    override val received = "المستلَمة"
-    override val nothingReceived = "لم يُستلَم شيء بعد"
-    override val noDevicesFound = "لم يُعثَر على أجهزة بعد"
     override val badgePaired = "مقترن"
-    override val badgeNew = "جديد"
-    override val sendFile = "إرسال ملف"
-    override val sendText = "إرسال نص"
     override val unpair = "إلغاء الاقتران"
     override val pair = "اقتران"
     override val open = "فتح"
-    override fun copied(text: String) = "نُسخ: " + isolate(displaySafe(text, 80))
     override fun sending(peer: String) = "جارٍ الإرسال إلى ${peer(peer)}…"
-    override fun sendingPercent(peer: String, percent: Int) = "جارٍ الإرسال إلى ${peer(peer)}… ⁦$percent%⁩"
+
+    override val devices = "الأجهزة"
+    override val newNearby = "أجهزة جديدة قريبة"
+    override val lookingForDevices = "جارٍ البحث عن أجهزة على هذه الشبكة…"
+    override val onThisNetwork = "على هذه الشبكة"
+    override val notNearby = "ليس قريباً"
+    override val notPaired = "غير مقترن"
+    override val threadEmpty = "لا شيء هنا بعد. أرسل ملفاً أو نصاً أو رابطاً."
+    override val chooseDevice = "اختر جهازاً للإرسال إليه"
+    override val messagePlaceholder = "نص أو رابط للإرسال…"
+    override val attachFiles = "إرفاق ملفات"
+    override val deviceOptions = "خيارات الجهاز"
+    override val delivered = "تم التسليم"
+    override val notDelivered = "لم يُسلَّم"
+    override val sendingShort = "جارٍ الإرسال…"
+    override val copiedToClipboard = "نُسخ إلى الحافظة"
+    override val notNearbyToSend = "هذا الجهاز ليس على الشبكة الآن."
+    override fun pairToSend(peer: String) = "اقترن بـ${peer(peer)} لترسل إليه."
+    override fun fromYou(text: String) = "أنت: " + isolate(text)
+    override fun fileCount(count: Int) =
+        plural(count.toLong(), "لا ملفات", "ملف واحد", "ملفان", "$count ملفات", "$count ملفاً", "$count ملف")
     override fun platformName(platform: String) = when (platform.lowercase()) {
         "android" -> "أندرويد"
         "ios" -> "iOS"
