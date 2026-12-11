@@ -2,6 +2,7 @@ package com.aslan.mersal.node
 
 import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.platform.ConnectionLimits
+import com.aslan.mersal.transfer.FileSink
 import kotlinx.coroutines.CoroutineScope
 import java.io.File
 import java.net.InetAddress
@@ -20,4 +21,6 @@ fun MersalNode(
     limits: ConnectionLimits = ConnectionLimits(),
     /** Address to listen on; null (production) means all interfaces. Tests pass 127.0.0.1. */
     listenHost: InetAddress? = null,
-): MersalNode = MersalNode(JvmNodePlatform(dataDir, saveDir, limits, listenHost), platform, defaultName, discovery, scope, limits)
+    /** Builds the sink for each receive session (e.g. from a user-chosen folder); null means [saveDir]. */
+    fileSinkFactory: (() -> FileSink)? = null,
+): MersalNode = MersalNode(JvmNodePlatform(dataDir, saveDir, limits, listenHost, fileSinkFactory), platform, defaultName, discovery, scope, limits)

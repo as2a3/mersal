@@ -40,6 +40,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.awt.Desktop
 import java.awt.FileDialog
+import javax.swing.JFileChooser
+import com.aslan.mersal.platform.DesktopSaveFolder
 import java.awt.Frame
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
@@ -74,6 +76,28 @@ private val desktopPicker = FilePicker { onPicked ->
     onPicked(dialog.files.filter { it.isFile }.map { outgoingFile(it) })
 }
 
+/** A modal folder chooser: the native one on macOS, Swing's elsewhere. Null when cancelled. */
+private fun pickDirectory(): File? {
+    val title = AppLocale.strings.receivedFiles
+    if (System.getProperty("os.name").orEmpty().startsWith("Mac")) {
+        System.setProperty("apple.awt.fileDialogForDirectories", "true")
+        try {
+            val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+            dialog.isVisible = true
+            val dir = dialog.directory ?: return null
+            val name = dialog.file ?: return null
+            return File(dir, name)
+        } finally {
+            System.setProperty("apple.awt.fileDialogForDirectories", "false")
+        }
+    }
+    val chooser = JFileChooser().apply {
+        dialogTitle = title
+        fileSelectionMode = JFileChooser.DIRECTORIES_ONLY
+    }
+    return if (chooser.showOpenDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+}
+
 /**
  * On macOS, discovery goes through the system Bonjour daemon (dns-sd): user-space multicast, which
  * JmDNS needs, can be blocked there (e.g. by a network-filter extension). Elsewhere, or without
@@ -93,9 +117,16 @@ fun main() {
     AppOnboarding.init(FileTextStore(File(home, ".mersal/onboarding")))
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val hostName = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Desktop"
+    val saveFolder = DesktopSaveFolder(
+        FileTextStore(File(home, ".mersal/save_location")),
+        defaultDir = File(home, "Downloads/Mersal"),
+        home = File(home),
+        pickDir = ::pickDirectory,
+    )
     val node = MersalNode(
         dataDir = File(home, ".mersal"),
-        saveDir = File(home, "Downloads/Mersal"),
+        saveDir = saveFolder.defaultDir,
+        fileSinkFactory = saveFolder::sink,
         platform = "desktop",
         defaultName = hostName,
         discovery = desktopDiscovery(),
@@ -103,6 +134,7 @@ fun main() {
     )
     // Created before start() so no event is missed.
     val vm = MersalViewModel(node, DesktopActions(), scope)
+    saveFolder.onDropped = { vm.reportInfo(AppLocale.strings.saveFolderUnavailable(saveFolder.defaultLabel)) }
     val startError = try {
         runBlocking { node.start() }
         null
@@ -140,7 +172,7 @@ fun main() {
                 // Wide enough for the device list and the open thread side by side.
                 state = rememberWindowState(size = DpSize(1100.dp, 720.dp)),
             ) {
-                App(vm, desktopPicker)
+                App(vm, desktopPicker, saveFolder)
             }
         }
     }

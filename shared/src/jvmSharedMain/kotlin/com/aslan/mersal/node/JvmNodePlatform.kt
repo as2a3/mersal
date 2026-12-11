@@ -23,6 +23,8 @@ class JvmNodePlatform(
     private val limits: ConnectionLimits = ConnectionLimits(),
     /** Address the node listens on; null (production) means all interfaces. See [TlsTransport]. */
     private val listenHost: InetAddress? = null,
+    /** Builds the sink for each receive session; null means [saveDir]. */
+    private val fileSinkFactory: (() -> FileSink)? = null,
 ) : NodePlatform {
     override suspend fun loadIdentity(): NodeIdentity {
         val identity = DeviceIdentity.loadOrCreate(File(dataDir, "identity.p12"), IDENTITY_PASSWORD)
@@ -33,5 +35,5 @@ class JvmNodePlatform(
 
     override fun settingsStorage(): TextStorage = FileTextStorage(File(dataDir, "settings.json"))
 
-    override fun fileSink(): FileSink = DirectoryFileSink(saveDir)
+    override fun fileSink(): FileSink = fileSinkFactory?.invoke() ?: DirectoryFileSink(saveDir)
 }
