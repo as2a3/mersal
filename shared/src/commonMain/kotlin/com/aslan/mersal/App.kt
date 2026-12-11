@@ -18,6 +18,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -30,6 +31,7 @@ import com.aslan.mersal.ui.IncomingDialog
 import com.aslan.mersal.ui.MersalViewModel
 import com.aslan.mersal.ui.PairingDialog
 import com.aslan.mersal.ui.SettingsScreen
+import com.aslan.mersal.ui.Splash
 import com.aslan.mersal.ui.CalmHome
 import com.aslan.mersal.ui.OrbitHome
 import com.aslan.mersal.ui.theme.AppAppearance
@@ -47,6 +49,8 @@ fun App(
 ) {
     val controller = vm.controller
     var settings by remember { mutableStateOf(false) }
+    // Once per launch: kept across rotation (saved) and language changes (outside Localized).
+    var splash by rememberSaveable { mutableStateOf(true) }
     val snackbar = remember { SnackbarHostState() }
     val message by vm.messages.collectAsState()
     val info by vm.info.collectAsState()
@@ -77,45 +81,48 @@ fun App(
 
     Localized {
         MersalTheme(dark, appearance.palette) {
-            Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
-                BoxWithConstraints(Modifier.padding(inner)) {
-                    val wide = maxWidth >= Spacing.twoPaneMinWidth
-                    // Back closes settings, then (on a phone, where it covers the list) the open thread.
-                    backHandler(settings || (!wide && selected != null)) {
-                        if (settings) settings = false else vm.select(null)
-                    }
-                    if (wide) {
-                        Row(Modifier.fillMaxSize()) {
-                            Home(
-                                appearance.style,
-                                vm,
-                                picker,
-                                wide = true,
-                                onOpen = { settings = false; vm.select(it) },
-                                onOpenSettings = { settings = true },
-                                selected = selected.takeUnless { settings },
-                            )
-                            Box(Modifier.weight(1f).fillMaxHeight()) {
-                                val open = selected
-                                when {
-                                    settings -> SettingsScreen(controller, onBack = { settings = false })
-                                    open != null -> ThreadView(vm, open, picker, onBack = null, wide = true)
-                                    else -> NoThread()
+            Box(Modifier.fillMaxSize()) {
+                Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
+                    BoxWithConstraints(Modifier.padding(inner)) {
+                        val wide = maxWidth >= Spacing.twoPaneMinWidth
+                        // Back closes settings, then (on a phone, where it covers the list) the open thread.
+                        backHandler(settings || (!wide && selected != null)) {
+                            if (settings) settings = false else vm.select(null)
+                        }
+                        if (wide) {
+                            Row(Modifier.fillMaxSize()) {
+                                Home(
+                                    appearance.style,
+                                    vm,
+                                    picker,
+                                    wide = true,
+                                    onOpen = { settings = false; vm.select(it) },
+                                    onOpenSettings = { settings = true },
+                                    selected = selected.takeUnless { settings },
+                                )
+                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                    val open = selected
+                                    when {
+                                        settings -> SettingsScreen(controller, onBack = { settings = false })
+                                        open != null -> ThreadView(vm, open, picker, onBack = null, wide = true)
+                                        else -> NoThread()
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        val open = selected
-                        when {
-                            settings -> SettingsScreen(controller, onBack = { settings = false })
-                            open != null -> ThreadView(vm, open, picker, onBack = { vm.select(null) }, wide = false)
-                            else -> Home(appearance.style, vm, picker, wide = false, onOpen = vm::select, onOpenSettings = { settings = true })
+                        } else {
+                            val open = selected
+                            when {
+                                settings -> SettingsScreen(controller, onBack = { settings = false })
+                                open != null -> ThreadView(vm, open, picker, onBack = { vm.select(null) }, wide = false)
+                                else -> Home(appearance.style, vm, picker, wide = false, onOpen = vm::select, onOpenSettings = { settings = true })
+                            }
                         }
                     }
                 }
+                pairing?.let { PairingDialog(it) }
+                incoming?.let { IncomingDialog(it) }
+                if (splash) Splash(onFinished = { splash = false })
             }
-            pairing?.let { PairingDialog(it) }
-            incoming?.let { IncomingDialog(it) }
         }
     }
 }

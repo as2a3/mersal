@@ -25,6 +25,11 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>MersalKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)com.aslan.mersal.shared</string>
 </dict>

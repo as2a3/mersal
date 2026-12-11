@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        The system splash (Android 12+) is plain navy with no icon: the app's own animated splash
+        (shared Splash.kt, same navy) follows it, so the dove only appears once, animated.
+    -->
+    <style name="Theme.Mersal" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

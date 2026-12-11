@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
@@ -80,21 +81,42 @@ private const val BODY = "M764 348 Q730 378 704 388 C700 476 616 588 492 646 C40
     "C304 636 352 598 396 544 C332 456 308 338 336 232 C432 288 502 358 546 426 C578 362 626 322 676 328 " +
     "Q724 332 764 348 Z"
 
+/** The dove's wing and body, parsed once per composition. */
+@Composable
+internal fun rememberMarkPaths(): Pair<Path, Path> = remember {
+    PathParser().parsePathString(WING).toPath() to PathParser().parsePathString(BODY).toPath()
+}
+
 /** The Mersal dove in the brand colors: sky wing, teal body, amber eye. */
 @Composable
 fun MersalMark(modifier: Modifier) {
-    val wing = remember { PathParser().parsePathString(WING).toPath() }
-    val body = remember { PathParser().parsePathString(BODY).toPath() }
+    val (wing, body) = rememberMarkPaths()
     Canvas(modifier) { drawMark(wing, body) }
 }
 
-private fun DrawScope.drawMark(wing: Path, body: Path) {
-    val k = size.minDimension / MARK_SIZE
+/** The wing turns about this point, where it meets the body (in the mark's 1024 canvas). */
+private val WING_ROOT = Offset(530f, 396f)
+
+/**
+ * Draws the dove in a square of [side] at this scope's origin, at [alpha]: its wing turned by
+ * [wingDegrees] about its root, its eye scaled by [eyeScale].
+ */
+internal fun DrawScope.drawMark(
+    wing: Path,
+    body: Path,
+    wingDegrees: Float = 0f,
+    eyeScale: Float = 1f,
+    side: Float = size.minDimension,
+    alpha: Float = 1f,
+) {
+    val k = side / MARK_SIZE
     scale(k, k, pivot = Offset.Zero) {
         translate(-MARK_X, -MARK_Y) {
-            drawPath(wing, Color(0xFF38BDF8), alpha = 0.55f)
-            drawPath(body, Color(0xFF2DD4BF))
-            drawCircle(Color(0xFFF59E0B), 28f, Offset(764f, 292f))
+            rotate(wingDegrees, pivot = WING_ROOT) {
+                drawPath(wing, Color(0xFF38BDF8), alpha = 0.55f * alpha)
+            }
+            drawPath(body, Color(0xFF2DD4BF), alpha = alpha)
+            if (eyeScale > 0f) drawCircle(Color(0xFFF59E0B), 28f * eyeScale, Offset(764f, 292f), alpha = alpha)
         }
     }
 }
