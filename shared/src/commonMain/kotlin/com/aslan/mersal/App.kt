@@ -44,6 +44,7 @@ import com.aslan.mersal.ui.theme.MersalTheme
 import com.aslan.mersal.ui.theme.ThemeMode
 import com.aslan.mersal.ui.theme.mersalColors
 import com.aslan.mersal.ui.theme.Spacing
+import com.aslan.mersal.ui.theme.SystemBarsAppearance
 
 @Composable
 fun App(
@@ -70,6 +71,8 @@ fun App(
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
     }
+
+    SystemBarsAppearance(dark)
 
     LaunchedEffect(message) {
         message?.let {
