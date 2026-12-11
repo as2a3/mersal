@@ -1,0 +1,3 @@
+/* Arabic texts for the permission prompt in Info.plist. */
+"NSLocalNetworkUsageDescription" = "يعثر مرسال على أجهزتك الأخرى على شبكة Wi-Fi هذه ويتصل بها.";
+"CFBundleDisplayName" = "مرسال";

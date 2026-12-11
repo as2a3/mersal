@@ -14,6 +14,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
 import com.aslan.mersal.discovery.Advert
 import com.aslan.mersal.discovery.Discovery
+import com.aslan.mersal.i18n.AppLocale
+import com.aslan.mersal.i18n.LocalStrings
+import com.aslan.mersal.i18n.Localized
+import com.aslan.mersal.i18n.UserDefaultsLanguageStore
 import com.aslan.mersal.node.IosNodePlatform
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.KeychainException
@@ -61,6 +65,10 @@ import platform.UIKit.UIViewController
  * discovery runs only while the app is in the foreground.
  */
 private class IosApp {
+    init {
+        AppLocale.init(UserDefaultsLanguageStore()) // First: the storage step below words its errors.
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val storage = appStorage()
     private val platform = IosNodePlatform(
@@ -69,7 +77,7 @@ private class IosApp {
         keyStore = storage.keyStore,
     )
     private val discovery: Discovery = NonFatalDiscovery(platform.discovery()) { e ->
-        viewModel.reportError("Discovery could not start: ${e.message ?: e::class.simpleName}")
+        viewModel.reportError(AppLocale.strings.discoveryFailed(true, e.message ?: e::class.simpleName.orEmpty()))
     }
     private val node = MersalNode(platform, "ios", UIDevice.currentDevice.name, discovery, scope)
 
@@ -104,7 +112,7 @@ private class IosApp {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    viewModel.reportError("Discovery could not ${if (active) "start" else "stop"}: ${e.message ?: e::class.simpleName}")
+                    viewModel.reportError(AppLocale.strings.discoveryFailed(active, e.message ?: e::class.simpleName.orEmpty()))
                 }
             }
         }
@@ -115,9 +123,9 @@ private class IosApp {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: KeychainException) {
-                _startError.value = "The Keychain refused to store this device's identity (OSStatus ${e.status})."
+                _startError.value = AppLocale.strings.keychainRefusedStore(e.status.toString())
             } catch (e: Exception) {
-                _startError.value = e.message ?: e::class.simpleName ?: "unknown error"
+                _startError.value = e.message ?: e::class.simpleName ?: AppLocale.strings.unknownError
             }
         }
     }
@@ -198,7 +206,7 @@ private fun appStorage(): AppStorage {
                 nwLog("WARNING: shared storage unavailable (App Group dir: $sharedDir, keychain group: $group) after the app used it")
                 AppStorage(
                     oldDir, oldStore,
-                    "Mersal's shared storage is unavailable. Update or reinstall the app (you may need to pair again).",
+                    AppLocale.strings.sharedStorageUnavailableReinstall,
                 )
             }
         }
@@ -221,15 +229,15 @@ private fun appStorage(): AppStorage {
             if (!defaults.boolForKey(MIGRATED_KEY)) defaults.setBool(false, MIGRATION_STARTED_KEY)
             AppStorage(oldDir, oldStore)
         } else {
-            AppStorage(sharedDir, sharedStore, "Could not move this device's identity to shared storage (${e.message}).")
+            AppStorage(sharedDir, sharedStore, AppLocale.strings.couldNotMoveIdentity(e.message.toString()))
         }
     } catch (e: StateFileMigrationException) {
         nwLog("state file migration failed: ${e.message}")
-        AppStorage(sharedDir, sharedStore, "Could not move your pairings and settings to shared storage (${e.message}).")
+        AppStorage(sharedDir, sharedStore, AppLocale.strings.couldNotMovePairings(e.message.toString()))
     } catch (e: Exception) {
         nwLog("storage migration to $group failed: $e")
         val reason = (e as? KeychainException)?.let { "OSStatus ${it.status}" } ?: e.message ?: e::class.simpleName
-        AppStorage(sharedDir, sharedStore, "Could not move this device's identity to shared storage ($reason).")
+        AppStorage(sharedDir, sharedStore, AppLocale.strings.couldNotMoveIdentity(reason.toString()))
     }
 }
 
@@ -237,12 +245,14 @@ fun MainViewController(): UIViewController = ComposeUIViewController {
     val error by app.startError.collectAsState()
     val message = error
     if (message != null) {
-        MersalTheme {
-            Box(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("Mersal could not start. $message", color = MaterialTheme.colorScheme.onBackground)
+        Localized {
+            MersalTheme {
+                Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(LocalStrings.current.couldNotStart(message), color = MaterialTheme.colorScheme.onBackground)
+                }
             }
         }
     } else {

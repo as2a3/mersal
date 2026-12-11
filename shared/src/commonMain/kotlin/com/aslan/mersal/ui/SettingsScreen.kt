@@ -32,6 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.aslan.mersal.i18n.AppLanguage
+import com.aslan.mersal.i18n.AppLocale
+import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.node.NodeController
 import com.aslan.mersal.transfer.ReceivePolicy
 import com.aslan.mersal.ui.components.GradientButton
@@ -47,18 +50,21 @@ fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
     val current by c.localName.collectAsState()
     val policy by c.policy.collectAsState()
     var name by remember(current) { mutableStateOf(current) }
+    val language by AppLocale.language.collectAsState()
     val colors = mersalColors
+    val s = LocalStrings.current
     ScreenContainer {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(top = Spacing.sm, bottom = Spacing.xxl),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             TextButton(onClick = onBack, shape = MersalShapes.button) {
-                Text("‹", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(end = Spacing.xs))
-                Text("Back", style = MaterialTheme.typography.labelLarge)
+                // Points back: left in a left-to-right layout, right in a right-to-left one.
+                Text(if (s.isRtl) "›" else "‹", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(end = Spacing.xs))
+                Text(s.back, style = MaterialTheme.typography.labelLarge)
             }
             Text(
-                "Settings",
+                s.settings,
                 style = MaterialTheme.typography.headlineMedium,
                 color = colors.onBackground,
                 modifier = Modifier.padding(horizontal = Spacing.xs),
@@ -67,7 +73,7 @@ fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(64) },
-                    label = { Text("Device name") },
+                    label = { Text(s.deviceName) },
                     singleLine = false,
                     shape = MersalShapes.button,
                     colors = OutlinedTextFieldDefaults.colors(
@@ -79,37 +85,54 @@ fun SettingsScreen(c: NodeController, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.size(Spacing.md))
-                GradientButton(onClick = { c.setName(name) }, enabled = name.isNotBlank()) { Text("Save name") }
+                GradientButton(onClick = { c.setName(name) }, enabled = name.isNotBlank()) { Text(s.saveName) }
             }
-            SectionHeader("Who can send to this device", Modifier.padding(top = Spacing.sm, start = Spacing.xs))
+            SectionHeader(s.whoCanSend, Modifier.padding(top = Spacing.sm, start = Spacing.xs))
             MersalCard(Modifier.fillMaxWidth().selectableGroup(), padding = PaddingValues(Spacing.sm)) {
                 listOf(
-                    ReceivePolicy.ASK to "Ask me for unknown devices",
-                    ReceivePolicy.ONLY_MY_DEVICES to "Only my paired devices",
+                    ReceivePolicy.ASK to s.policyAsk,
+                    ReceivePolicy.ONLY_MY_DEVICES to s.policyOnlyMine,
                 ).forEach { (p, label) ->
-                    val selected = policy == p
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(MersalShapes.button)
-                            .background(if (selected) colors.primary.copy(alpha = 0.10f) else colors.surface)
-                            .then(
-                                if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.35f), MersalShapes.button)
-                                else Modifier,
-                            )
-                            .selectable(selected = selected, role = Role.RadioButton, onClick = { c.setPolicy(p) })
-                            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = { c.setPolicy(p) },
-                            colors = RadioButtonDefaults.colors(selectedColor = colors.primary, unselectedColor = colors.muted),
-                        )
-                        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.onBackground)
-                    }
+                    ChoiceRow(label, selected = policy == p, onClick = { c.setPolicy(p) })
+                }
+            }
+            SectionHeader(s.language, Modifier.padding(top = Spacing.sm, start = Spacing.xs))
+            MersalCard(Modifier.fillMaxWidth().selectableGroup(), padding = PaddingValues(Spacing.sm)) {
+                listOf(
+                    AppLanguage.System to s.languageSystem,
+                    // Each language is named in itself, so it can be found from either.
+                    AppLanguage.English to "English",
+                    AppLanguage.Arabic to "العربية",
+                ).forEach { (l, label) ->
+                    ChoiceRow(label, selected = language == l, onClick = { AppLocale.set(l) })
                 }
             }
         }
+    }
+}
+
+/** A radio-button row in a [selectableGroup] card. */
+@Composable
+private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    val colors = mersalColors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MersalShapes.button)
+            .background(if (selected) colors.primary.copy(alpha = 0.10f) else colors.surface)
+            .then(
+                if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.35f), MersalShapes.button)
+                else Modifier,
+            )
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick,
+            colors = RadioButtonDefaults.colors(selectedColor = colors.primary, unselectedColor = colors.muted),
+        )
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = colors.onBackground)
     }
 }

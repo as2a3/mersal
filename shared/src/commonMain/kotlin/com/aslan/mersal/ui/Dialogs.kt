@@ -28,8 +28,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.node.IncomingPrompt
 import com.aslan.mersal.node.PairingPrompt
 import com.aslan.mersal.protocol.ItemKind
@@ -46,20 +48,21 @@ import com.aslan.mersal.ui.theme.mersalColors
 @Composable
 fun PairingDialog(prompt: PairingPrompt) {
     val colors = mersalColors
+    val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = { prompt.respond(false) },
         shape = MersalShapes.dialog,
         containerColor = colors.surface,
-        title = { Text("Pair with ${displaySafe(prompt.peerName, 40)}", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(s.pairWith(prompt.peerName), style = MaterialTheme.typography.titleLarge) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 if (prompt.replacesExisting) {
                     Callout(
-                        "This will replace your existing pairing with ${displaySafe(prompt.peerName, 40)}",
+                        s.replacesPairing(prompt.peerName),
                         colors.error,
                     )
                 }
-                Text("Check that this code matches on the other device:", color = colors.muted)
+                Text(s.checkCode, color = colors.muted)
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -75,39 +78,40 @@ fun PairingDialog(prompt: PairingPrompt) {
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.SemiBold,
                             letterSpacing = 0.3.em,
+                            // Read in the same order on both devices, whatever the UI language.
+                            textDirection = TextDirection.Ltr,
                         ),
                         color = colors.accent,
                     )
                 }
             }
         },
-        confirmButton = { GradientButton(onClick = { prompt.respond(true) }) { Text("Match") } },
-        dismissButton = { TextButton(onClick = { prompt.respond(false) }) { Text("Cancel") } },
+        confirmButton = { GradientButton(onClick = { prompt.respond(true) }) { Text(s.match) } },
+        dismissButton = { TextButton(onClick = { prompt.respond(false) }) { Text(s.cancel) } },
     )
 }
 
 @Composable
 fun IncomingDialog(prompt: IncomingPrompt) {
     val colors = mersalColors
+    val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = { prompt.respond(false) },
         shape = MersalShapes.dialog,
         containerColor = colors.surface,
         title = {
-            val who = displaySafe(prompt.peerName, 40)
             Text(
-                if (prompt.trusted) "$who wants to send" else "$who (Unknown device) wants to send",
+                s.wantsToSend(prompt.peerName, prompt.trusted),
                 style = MaterialTheme.typography.titleLarge,
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 if (!prompt.trusted) {
-                    Callout("This device is not paired. Its name is not verified.", colors.accent)
+                    Callout(s.unpairedWarning, colors.accent)
                 }
-                val count = prompt.items.size
                 Text(
-                    "$count item${if (count == 1) "" else "s"}, ${formatSize(totalSize(prompt.items))} in total",
+                    s.offerSummary(prompt.items.size, totalSize(prompt.items)),
                     style = MaterialTheme.typography.titleSmall,
                     color = colors.onBackground,
                 )
@@ -121,9 +125,9 @@ fun IncomingDialog(prompt: IncomingPrompt) {
                 ) {
                     prompt.items.take(10).forEach { item ->
                         val label = when (item.kind) {
-                            ItemKind.file -> "${displayFileName(item.name, 60)} (${formatSize(item.size)})"
-                            ItemKind.text -> "Text: " + displaySafe(item.text ?: item.name, 60)
-                            ItemKind.link -> "Link: " + displaySafe(item.text ?: item.name, 60)
+                            ItemKind.file -> s.fileWithSize(item.name, item.size)
+                            ItemKind.text -> s.textItem(item.text ?: item.name)
+                            ItemKind.link -> s.linkItem(item.text ?: item.name)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             when (item.kind) {
@@ -136,13 +140,13 @@ fun IncomingDialog(prompt: IncomingPrompt) {
                         }
                     }
                     if (prompt.items.size > 10) {
-                        Text("and ${prompt.items.size - 10} more", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                        Text(s.andMore(prompt.items.size - 10), style = MaterialTheme.typography.bodySmall, color = colors.muted)
                     }
                 }
             }
         },
-        confirmButton = { GradientButton(onClick = { prompt.respond(true) }) { Text("Accept") } },
-        dismissButton = { TextButton(onClick = { prompt.respond(false) }) { Text("Decline") } },
+        confirmButton = { GradientButton(onClick = { prompt.respond(true) }) { Text(s.accept) } },
+        dismissButton = { TextButton(onClick = { prompt.respond(false) }) { Text(s.decline) } },
     )
 }
 
@@ -150,11 +154,12 @@ fun IncomingDialog(prompt: IncomingPrompt) {
 fun SendTextDialog(onSend: (String) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf("") }
     val colors = mersalColors
+    val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MersalShapes.dialog,
         containerColor = colors.surface,
-        title = { Text("Send text", style = MaterialTheme.typography.titleLarge) },
+        title = { Text(s.sendText, style = MaterialTheme.typography.titleLarge) },
         text = {
             OutlinedTextField(
                 value = text,
@@ -170,9 +175,9 @@ fun SendTextDialog(onSend: (String) -> Unit, onDismiss: () -> Unit) {
             )
         },
         confirmButton = {
-            GradientButton(onClick = { onSend(text); onDismiss() }, enabled = text.isNotBlank()) { Text("Send") }
+            GradientButton(onClick = { onSend(text); onDismiss() }, enabled = text.isNotBlank()) { Text(s.send) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel) } },
     )
 }
 
@@ -195,8 +200,3 @@ private fun Callout(text: String, tint: Color) {
 private fun totalSize(items: List<OfferItem>): Long =
     items.fold(0L) { acc, item -> if (acc > Long.MAX_VALUE - item.size) Long.MAX_VALUE else acc + item.size }
 
-fun formatSize(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
-    else -> "${bytes / (1024 * 1024)} MB"
-}

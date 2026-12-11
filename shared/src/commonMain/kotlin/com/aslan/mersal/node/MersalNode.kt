@@ -241,7 +241,7 @@ class MersalNode(
     }
 
     override fun pair(deviceId: String) {
-        if (sendOnly) return emit(NodeEvent.Error("Pair devices in the Mersal app"))
+        if (sendOnly) return emit(NodeEvent.Error(NodeError.PairInApp))
         launchAction { runPair(it, deviceId) }
     }
 
@@ -260,14 +260,14 @@ class MersalNode(
     ): NodeEvent {
         val c = core
         val outcome = if (c == null) {
-            NodeEvent.Error("not started")
+            NodeEvent.Error(NodeError.NotStarted)
         } else {
             try {
                 withContext(Dispatchers.IO) { runSend(c, deviceId, items, onProgress) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                NodeEvent.Error(e.message ?: e.toString())
+                NodeEvent.Error(NodeError.Unexpected(e.message ?: e.toString()))
             }
         }
         emit(outcome)
@@ -304,7 +304,7 @@ class MersalNode(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emit(NodeEvent.Error("could not advertise: ${e.message ?: e}"))
+                emit(NodeEvent.Error(NodeError.AdvertiseFailed((e.message ?: e).toString())))
             }
         }
     }
@@ -323,7 +323,7 @@ class MersalNode(
             try {
                 write()
             } catch (e: Exception) {
-                emit(NodeEvent.Error("could not save $what: ${e.message ?: e}"))
+                emit(NodeEvent.Error(NodeError.SaveStateFailed(what, (e.message ?: e).toString())))
             }
         }
     }
@@ -331,11 +331,11 @@ class MersalNode(
     // --- Outgoing ---
 
     private suspend fun runPair(core: NodeCore, deviceId: String) {
-        val endpoint = endpoint(deviceId) ?: return emit(NodeEvent.Error("device not found"))
-        val conn = connect(core, endpoint) ?: return emit(NodeEvent.Error("could not connect to ${endpoint.advert.name}"))
+        val endpoint = endpoint(deviceId) ?: return emit(NodeEvent.Error(NodeError.DeviceNotFound))
+        val conn = connect(core, endpoint) ?: return emit(NodeEvent.Error(NodeError.ConnectFailed(endpoint.advert.name)))
         conn.use {
             // The certificate must belong to the device we meant to pair with (CN = deviceId).
-            if (conn.peerDeviceId != deviceId) return emit(NodeEvent.Error("device id mismatch"))
+            if (conn.peerDeviceId != deviceId) return emit(NodeEvent.Error(NodeError.DeviceIdMismatch))
             val result = PairingSession.runClient(
                 conn, localInfo(core), core.fingerprint, conn.peerFingerprint,
             ) { code ->
@@ -345,7 +345,7 @@ class MersalNode(
                         replacesPairing(core, deviceId, conn.peerFingerprint),
                     )
                 }
-                    ?: false.also { emit(NodeEvent.Error("another pairing is in progress")) }
+                    ?: false.also { emit(NodeEvent.Error(NodeError.PairingInProgress)) }
             }
             onPairingResult(core, result, deviceId)
         }
@@ -358,12 +358,12 @@ class MersalNode(
         items: List<OutgoingItem>,
         onProgress: (sentBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): NodeEvent {
-        if (core.trust.peers.value.none { it.deviceId == deviceId }) return NodeEvent.Error("not paired")
-        val endpoint = endpoint(deviceId) ?: return NodeEvent.Error("device not found")
-        val conn = connect(core, endpoint) ?: return NodeEvent.Error("could not connect to ${endpoint.advert.name}")
+        if (core.trust.peers.value.none { it.deviceId == deviceId }) return NodeEvent.Error(NodeError.NotPaired)
+        val endpoint = endpoint(deviceId) ?: return NodeEvent.Error(NodeError.DeviceNotFound)
+        val conn = connect(core, endpoint) ?: return NodeEvent.Error(NodeError.ConnectFailed(endpoint.advert.name))
         conn.use {
             // Before any data: the peer must present the certificate we paired with.
-            if (!core.trust.isTrusted(deviceId, conn.peerFingerprint)) return NodeEvent.Error("fingerprint mismatch")
+            if (!core.trust.isTrusted(deviceId, conn.peerFingerprint)) return NodeEvent.Error(NodeError.FingerprintMismatch)
             val peerName = trustedName(core, deviceId, conn.peerFingerprint) ?: capDeviceName(endpoint.advert.name)
             val transferId = Uuid.random().toString()
             val totalBytes = items.sumOf { (it as? OutgoingItem.File)?.size ?: 0L }
@@ -379,9 +379,9 @@ class MersalNode(
             }
             return when (result) {
                 is TransferResult.Sent -> NodeEvent.Sent(peerName, result.count)
-                is TransferResult.Rejected -> NodeEvent.Error("rejected: ${result.reason}")
-                is TransferResult.Failed -> NodeEvent.Error("transfer failed: ${result.reason}")
-                is TransferResult.Received -> NodeEvent.Error("transfer failed: protocol") // Not produced by send.
+                is TransferResult.Rejected -> NodeEvent.Error(NodeError.Rejected(result.reason))
+                is TransferResult.Failed -> NodeEvent.Error(NodeError.TransferFailed(result.reason))
+                is TransferResult.Received -> NodeEvent.Error(NodeError.TransferFailed("protocol")) // Not produced by send.
             }
         }
     }
@@ -404,13 +404,13 @@ class MersalNode(
     /** Runs [block] in the node scope, reporting unexpected failures as [NodeEvent.Error]. */
     private fun launchAction(block: suspend (NodeCore) -> Unit) {
         scope.launch {
-            val c = core ?: return@launch emit(NodeEvent.Error("not started"))
+            val c = core ?: return@launch emit(NodeEvent.Error(NodeError.NotStarted))
             try {
                 block(c)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                emit(NodeEvent.Error(e.message ?: e.toString()))
+                emit(NodeEvent.Error(NodeError.Unexpected(e.message ?: e.toString())))
             }
         }
     }
@@ -440,18 +440,18 @@ class MersalNode(
     internal fun onPairingResult(core: NodeCore, result: PairingResult, expectedId: String) {
         when (result) {
             is PairingResult.Paired -> {
-                if (result.peer.deviceId != expectedId) return emit(NodeEvent.Error("device id mismatch"))
+                if (result.peer.deviceId != expectedId) return emit(NodeEvent.Error(NodeError.DeviceIdMismatch))
                 try {
                     core.trust.add(result.peer)
                 } catch (e: Exception) {
-                    return emit(NodeEvent.Error("could not save pairing with ${result.peer.name}: ${e.message ?: e}"))
+                    return emit(NodeEvent.Error(NodeError.SavePairingFailed(result.peer.name, (e.message ?: e).toString())))
                 }
                 emit(NodeEvent.Paired(result.peer.name))
             }
             is PairingResult.Failed -> when (result.reason) {
                 "rejected" -> Unit
-                "busy" -> emit(NodeEvent.Error("Pairing refused — too many attempts, try again in a minute"))
-                else -> emit(NodeEvent.Error("pairing failed: ${result.reason}"))
+                "busy" -> emit(NodeEvent.Error(NodeError.PairingThrottled))
+                else -> emit(NodeEvent.Error(NodeError.PairingFailed(result.reason)))
             }
         }
     }
@@ -502,7 +502,7 @@ class MersalNode(
         if (!sendOnly) {
             storage
         } else {
-            ReadOnlyTextStorage(storage) { e -> emit(NodeEvent.Error("could not read saved $what: ${e.message ?: e}")) }
+            ReadOnlyTextStorage(storage) { e -> emit(NodeEvent.Error(NodeError.ReadStateFailed(what, (e.message ?: e).toString()))) }
         }
 
     private fun started(): NodeCore = core ?: error("MersalNode is not started")

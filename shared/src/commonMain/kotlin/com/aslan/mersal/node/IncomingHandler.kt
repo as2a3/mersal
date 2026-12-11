@@ -114,11 +114,11 @@ internal class IncomingHandler(private val node: MersalNode) {
             throw e
         } catch (e: Exception) {
             // Local file-system failure while saving.
-            return node.emit(NodeEvent.Error("could not save files from $name: ${e.message}"))
+            return node.emit(NodeEvent.Error(NodeError.SaveReceivedFailed(name, e.message)))
         }
         when (result) {
             is TransferResult.Received -> result.items.forEach { node.emit(NodeEvent.Received(name, it)) }
-            is TransferResult.Failed -> node.emit(NodeEvent.Error("receive from $name failed: ${result.reason}"))
+            is TransferResult.Failed -> node.emit(NodeEvent.Error(NodeError.ReceiveFailed(name, result.reason)))
             is TransferResult.Rejected, is TransferResult.Sent -> Unit // Our own decision; nothing to report.
         }
     }

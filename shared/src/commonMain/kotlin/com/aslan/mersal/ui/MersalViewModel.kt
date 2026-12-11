@@ -1,5 +1,7 @@
 package com.aslan.mersal.ui
 
+import com.aslan.mersal.i18n.AppLocale
+import com.aslan.mersal.i18n.Strings
 import com.aslan.mersal.node.NodeController
 import com.aslan.mersal.node.NodeEvent
 import com.aslan.mersal.platform.FileAction
@@ -28,14 +30,19 @@ const val MAX_OPEN_URL = 2048
 
 private val URL_REGEX = Regex("""^https?://[^\s/$.?#][^\s]*$""", RegexOption.IGNORE_CASE)
 
+/** A running send: to [peerName], [percent] of its file bytes done (null when it has none). */
+data class SendStatus(val peerName: String, val percent: Int?)
+
 /**
  * Plain presentation state holder shared by all platforms.
  * Create it outside composition with an app-lifetime scope, before the node starts, so no event is missed.
+ * Messages are worded by [strings] (the current UI language) when they are reported.
  */
 class MersalViewModel(
     val controller: NodeController,
     private val actions: PlatformActions,
     scope: CoroutineScope,
+    private val strings: () -> Strings = { AppLocale.strings },
 ) {
     private val _received = MutableStateFlow<List<ReceivedItem>>(emptyList())
 
@@ -52,10 +59,10 @@ class MersalViewModel(
     /** The latest informational message (e.g. "Sent 2 items to X"), or null. Separate from errors. */
     val info: StateFlow<String?> = _info.asStateFlow()
 
-    /** One line per running send, e.g. "Sending to X… 42%"; empty when nothing is being sent. */
-    val sendStatus: StateFlow<List<String>> = controller.activeSends
-        .map { sends -> sends.map(::sendLine) }
-        .stateIn(scope, SharingStarted.Eagerly, controller.activeSends.value.map(::sendLine))
+    /** One entry per running send, oldest first; empty when nothing is being sent. */
+    val sendStatus: StateFlow<List<SendStatus>> = controller.activeSends
+        .map { sends -> sends.map(::sendStatusOf) }
+        .stateIn(scope, SharingStarted.Eagerly, controller.activeSends.value.map(::sendStatusOf))
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -66,7 +73,7 @@ class MersalViewModel(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    reportError("Couldn't handle event: ${e.message ?: e::class.simpleName}")
+                    reportError(strings().couldntHandleEvent(e.message ?: e::class.simpleName.orEmpty()))
                 }
             }
         }
@@ -83,16 +90,13 @@ class MersalViewModel(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        reportError("Couldn't copy to clipboard: ${e.message ?: e::class.simpleName}")
+                        reportError(strings().couldntCopy(e.message ?: e::class.simpleName.orEmpty()))
                     }
                 }
             }
-            is NodeEvent.Error -> reportError(event.message)
-            is NodeEvent.Sent -> {
-                val items = if (event.count == 1) "1 item" else "${event.count} items"
-                reportInfo("Sent $items to ${event.to}")
-            }
-            is NodeEvent.Paired -> reportInfo("Paired with ${event.name}")
+            is NodeEvent.Error -> reportError(strings().nodeError(event.error))
+            is NodeEvent.Sent -> reportInfo(strings().sentItems(event.count, event.to))
+            is NodeEvent.Paired -> reportInfo(strings().pairedWith(event.name))
         }
     }
 
@@ -104,12 +108,14 @@ class MersalViewModel(
         _info.value = null
     }
 
+    /** Shows [message], which should come from [Strings] (its arguments are made display-safe there). */
     fun reportInfo(message: String) {
-        _info.value = displaySafe(message, 200)
+        _info.value = displayMessage(message, 200)
     }
 
+    /** Shows [message], which should come from [Strings] (its arguments are made display-safe there). */
     fun reportError(message: String) {
-        _messages.value = displaySafe(message, 200)
+        _messages.value = displayMessage(message, 200)
     }
 
     fun sendFiles(deviceId: String, picker: FilePicker) {
@@ -120,7 +126,7 @@ class MersalViewModel(
         val t = text.trim()
         if (t.isEmpty()) return
         if (t.length > MAX_TEXT_CHARS) {
-            _messages.value = "Text is too long (max $MAX_TEXT_CHARS characters)"
+            _messages.value = strings().textTooLong(MAX_TEXT_CHARS)
             return
         }
         controller.send(deviceId, listOf(if (URL_REGEX.matches(t)) OutgoingItem.Link(t) else OutgoingItem.Text(t)))
@@ -132,13 +138,13 @@ class MersalViewModel(
 
     fun openLink(url: String) {
         if (!canOpen(url)) {
-            reportError("Refusing to open this link")
+            reportError(strings().refuseLink)
             return
         }
         try {
             actions.openLink(url)
         } catch (e: Exception) {
-            reportError("Couldn't open link: ${e.message ?: e::class.simpleName}")
+            reportError(strings().couldntOpenLink(e.message ?: e::class.simpleName.orEmpty()))
         }
     }
 
@@ -151,15 +157,13 @@ class MersalViewModel(
         try {
             actions.revealFile(path)
         } catch (e: Exception) {
-            reportError("Couldn't show file: ${e.message ?: e::class.simpleName}")
+            reportError(strings().couldntShowFile(e.message ?: e::class.simpleName.orEmpty()))
         }
     }
 }
 
-/** "Sending to X… n%", or without a percentage when there are no file bytes. */
-private fun sendLine(p: SendProgress): String {
-    val who = displaySafe(p.peerName, 40)
-    if (p.totalBytes <= 0) return "Sending to $who\u2026"
-    val percent = (p.sentBytes.coerceIn(0, p.totalBytes) * 100 / p.totalBytes).toInt()
-    return "Sending to $who\u2026 $percent%"
+/** The percentage is left out when there are no file bytes. */
+private fun sendStatusOf(p: SendProgress): SendStatus {
+    if (p.totalBytes <= 0) return SendStatus(p.peerName, null)
+    return SendStatus(p.peerName, (p.sentBytes.coerceIn(0, p.totalBytes) * 100 / p.totalBytes).toInt())
 }

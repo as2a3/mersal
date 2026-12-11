@@ -46,9 +46,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aslan.mersal.ui.theme.MersalShapes
@@ -293,11 +295,14 @@ fun GradientProgressBar(progress: Float?, modifier: Modifier = Modifier, height:
         val radius = CornerRadius(this.size.height / 2f)
         drawRoundRect(colors.surfaceElevated, cornerRadius = radius)
         val brush = Brush.horizontalGradient(listOf(colors.primary, colors.primaryEnd))
-        if (progress == null) {
-            val w = this.size.width * 0.35f
-            drawRoundRect(brush, topLeft = Offset(this.size.width * sweep, 0f), size = Size(w, this.size.height), cornerRadius = radius)
-        } else if (animated > 0f) {
-            drawRoundRect(brush, size = Size(this.size.width * animated, this.size.height), cornerRadius = radius)
+        // Fills from the start edge: the right one in a right-to-left layout.
+        scale(scaleX = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f, scaleY = 1f) {
+            if (progress == null) {
+                val w = this.size.width * 0.35f
+                drawRoundRect(brush, topLeft = Offset(this.size.width * sweep, 0f), size = Size(w, this.size.height), cornerRadius = radius)
+            } else if (animated > 0f) {
+                drawRoundRect(brush, size = Size(this.size.width * animated, this.size.height), cornerRadius = radius)
+            }
         }
     }
 }

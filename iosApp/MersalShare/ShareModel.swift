@@ -62,8 +62,8 @@ final class ShareModel: ObservableObject {
         itemCount = result.items.count
         itemsLoaded = true
         if items.isEmpty, case .loading = phase {
-            let reason = result.failures.first.map { "\($0.name): \($0.message)" } ?? "There was nothing to share."
-            phase = .error("Nothing could be loaded. \(reason)")
+            let reason = result.failures.first.map { "\($0.name): \($0.message)" } ?? L10n.nothingToShare
+            phase = .error(L10n.nothingLoaded(reason: reason))
             return
         }
         showDevicesIfReady()

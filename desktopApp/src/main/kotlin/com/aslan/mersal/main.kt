@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -15,6 +17,11 @@ import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.discovery.DnsSdDiscovery
 import com.aslan.mersal.discovery.JmDnsDiscovery
 import com.aslan.mersal.discovery.lanBindAddress
+import com.aslan.mersal.i18n.AppLocale
+import com.aslan.mersal.i18n.FileLanguageStore
+import com.aslan.mersal.i18n.LocalStrings
+import com.aslan.mersal.i18n.Localized
+import com.aslan.mersal.i18n.stringsFor
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.PlatformActions
@@ -43,7 +50,7 @@ private class DesktopActions : PlatformActions {
     override fun openLink(url: String) = Desktop.getDesktop().browse(URI(url))
 
     /** Received files are never opened (that could execute them); only their folder is shown. */
-    override val revealFileLabel = "Show in folder"
+    override val revealFileLabel get() = AppLocale.strings.showInFolder
 
     override fun revealFile(path: String) {
         val file = File(path)
@@ -57,7 +64,7 @@ private class DesktopActions : PlatformActions {
 }
 
 private val desktopPicker = FilePicker { onPicked ->
-    val dialog = FileDialog(null as Frame?, "Send files", FileDialog.LOAD).apply { isMultipleMode = true }
+    val dialog = FileDialog(null as Frame?, AppLocale.strings.sendFilesTitle, FileDialog.LOAD).apply { isMultipleMode = true }
     dialog.isVisible = true
     onPicked(dialog.files.filter { it.isFile }.map { outgoingFile(it) })
 }
@@ -76,6 +83,7 @@ private fun desktopDiscovery(): Discovery =
 
 fun main() {
     val home = System.getProperty("user.home")
+    AppLocale.init(FileLanguageStore(File(home, ".mersal/language")))
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val hostName = runCatching { InetAddress.getLocalHost().hostName }.getOrNull()?.takeIf { it.isNotBlank() } ?: "Desktop"
     val node = MersalNode(
@@ -92,20 +100,25 @@ fun main() {
         runBlocking { node.start() }
         null
     } catch (e: Exception) {
-        e.message ?: e::class.simpleName ?: "unknown error"
+        e.message ?: e::class.simpleName ?: AppLocale.strings.unknownError
     }
     val iconImage = appIconImage()
     iconImage?.let(::showInTaskbar)
     val icon = iconImage?.asPainter()
     application {
+        // The window title follows a language change made in Settings.
+        val language by AppLocale.language.collectAsState()
+        val appName = stringsFor(language).appName
         if (startError != null) {
-            Window(onCloseRequest = ::exitApplication, title = "Mersal", icon = icon) {
-                MersalTheme {
-                    Box(
-                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text("Mersal could not start: $startError", color = MaterialTheme.colorScheme.onBackground)
+            Window(onCloseRequest = ::exitApplication, title = appName, icon = icon) {
+                Localized {
+                    MersalTheme {
+                        Box(
+                            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(LocalStrings.current.couldNotStart(startError), color = MaterialTheme.colorScheme.onBackground)
+                        }
                     }
                 }
             }
@@ -115,7 +128,7 @@ fun main() {
                     runBlocking { withTimeoutOrNull(3000) { node.stop() } }
                     exitApplication()
                 },
-                title = "Mersal",
+                title = appName,
                 icon = icon,
             ) {
                 App(vm, desktopPicker)

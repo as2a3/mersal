@@ -1,5 +1,7 @@
 package com.aslan.mersal.ui
 
+import com.aslan.mersal.i18n.AppLocale
+import com.aslan.mersal.i18n.Strings
 import com.aslan.mersal.platform.FileAction
 import com.aslan.mersal.platform.PlatformActions
 import platform.Photos.PHAccessLevelAddOnly
@@ -33,7 +35,7 @@ class IosPlatformActions(
     override fun openLink(url: String) = open(NSURL.URLWithString(url) ?: throw IllegalArgumentException("Invalid link"))
 
     /** Received files are never opened (that could run them); the Files app shows their folder. */
-    override val revealFileLabel = "Show in Files"
+    override val revealFileLabel get() = AppLocale.strings.showInFiles
 
     override fun revealFile(path: String) {
         val folder = path.substringBeforeLast('/', "").ifEmpty { "/" }
@@ -45,7 +47,7 @@ class IosPlatformActions(
     }
 
     override fun fileActions(path: String): List<FileAction> =
-        if (isPhotoLibraryMedia(path)) listOf(FileAction("Save to Photos") { saveToPhotos(path) }) else emptyList()
+        if (isPhotoLibraryMedia(path)) listOf(FileAction(AppLocale.strings.saveToPhotos) { saveToPhotos(path) }) else emptyList()
 
     /** Paths being saved; touched only on the main queue. */
     private val saving = InFlight()
@@ -67,14 +69,14 @@ class IosPlatformActions(
         try {
             if (!NSFileManager.defaultManager.fileExistsAtPath(path)) {
                 saving.finish(path)
-                return onError("Couldn't save to Photos: file not found")
+                return onError(AppLocale.strings.couldntSaveToPhotos(AppLocale.strings.photosFileNotFound))
             }
             PHPhotoLibrary.requestAuthorizationForAccessLevel(PHAccessLevelAddOnly) { status ->
                 try {
                     when (status) {
                         PHAuthorizationStatusAuthorized, PHAuthorizationStatusLimited -> Unit
-                        PHAuthorizationStatusRestricted -> return@requestAuthorizationForAccessLevel finish(true, "Saving to Photos is restricted on this device")
-                        else -> return@requestAuthorizationForAccessLevel finish(true, "Allow Mersal to add to Photos in Settings")
+                        PHAuthorizationStatusRestricted -> return@requestAuthorizationForAccessLevel finish(true, AppLocale.strings.photosRestricted)
+                        else -> return@requestAuthorizationForAccessLevel finish(true, AppLocale.strings.photosAllowInSettings)
                     }
                     val url = NSURL.fileURLWithPath(path)
                     val video = isPhotoLibraryVideo(path)
@@ -93,16 +95,16 @@ class IosPlatformActions(
                             finish(isError, message)
                         } catch (e: Throwable) {
                             nwLog("Save to Photos: completion failed: ${e.message ?: e::class.simpleName}")
-                            finish(true, "Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
+                            finish(true, AppLocale.strings.couldntSaveToPhotos(e.message ?: e::class.simpleName.orEmpty()))
                         }
                     }
                 } catch (e: Throwable) {
-                    finish(true, "Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
+                    finish(true, AppLocale.strings.couldntSaveToPhotos(e.message ?: e::class.simpleName.orEmpty()))
                 }
             }
         } catch (e: Throwable) {
             saving.finish(path)
-            onError("Couldn't save to Photos: ${e.message ?: e::class.simpleName}")
+            onError(AppLocale.strings.couldntSaveToPhotos(e.message ?: e::class.simpleName.orEmpty()))
         }
     }
 
@@ -148,8 +150,13 @@ internal class InFlight {
  * What to tell the user after performChanges completed: (isError, message). A null creation request
  * leaves an empty change that "succeeds", so it must not read as saved.
  */
-internal fun photosSaveOutcome(ok: Boolean, requestCreated: Boolean, errorText: String?): Pair<Boolean, String> = when {
-    !ok -> true to "Couldn't save to Photos: ${errorText ?: "unknown error"}"
-    !requestCreated -> true to "Couldn't save to Photos: unreadable file"
-    else -> false to "Saved to Photos"
+internal fun photosSaveOutcome(
+    ok: Boolean,
+    requestCreated: Boolean,
+    errorText: String?,
+    s: Strings = AppLocale.strings,
+): Pair<Boolean, String> = when {
+    !ok -> true to s.couldntSaveToPhotos(errorText ?: s.unknownError)
+    !requestCreated -> true to s.couldntSaveToPhotos(s.photosUnreadable)
+    else -> false to s.savedToPhotos
 }

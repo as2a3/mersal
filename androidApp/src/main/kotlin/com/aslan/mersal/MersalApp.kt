@@ -13,6 +13,8 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.aslan.mersal.discovery.NsdDiscovery
+import com.aslan.mersal.i18n.AppLocale
+import com.aslan.mersal.i18n.FileLanguageStore
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.platform.PlatformActions
 import com.aslan.mersal.ui.MersalViewModel
@@ -35,7 +37,7 @@ private class AppActions(private val app: Application) : PlatformActions {
     }
 
     /** Android viewers are sandboxed apps, so received files are opened via ACTION_VIEW. */
-    override val revealFileLabel = "Open"
+    override val revealFileLabel get() = AppLocale.strings.open
 
     override fun revealFile(path: String) {
         val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(path))
@@ -64,6 +66,7 @@ class MersalApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        AppLocale.init(FileLanguageStore(File(filesDir, "language")))
         val vm = viewModel // collecting starts before the node does
         // Not yet started at this point; ON_START follows when an activity becomes visible.
         val foreground = MutableStateFlow(false)
@@ -84,7 +87,7 @@ class MersalApp : Application() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    vm.reportError("Discovery could not ${if (active) "start" else "stop"}: ${e.message ?: e::class.simpleName}")
+                    vm.reportError(AppLocale.strings.discoveryFailed(active, e.message ?: e::class.simpleName.orEmpty()))
                 }
             }
         }
@@ -92,7 +95,7 @@ class MersalApp : Application() {
             try {
                 node.start()
             } catch (e: Exception) {
-                vm.reportError("Mersal could not start: ${e.message ?: e::class.simpleName}")
+                vm.reportError(AppLocale.strings.couldNotStart(e.message ?: e::class.simpleName.orEmpty()))
             }
         }
     }

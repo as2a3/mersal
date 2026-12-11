@@ -1,5 +1,6 @@
 package com.aslan.mersal.ui
 
+import com.aslan.mersal.i18n.AppLocale
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.platform.iosOutgoingFile
 import com.aslan.mersal.transfer.OutgoingItem
@@ -31,7 +32,7 @@ class IosFilePicker(private val onError: (String) -> Unit) : FilePicker {
     private var activeDelegate: Delegate? = null
 
     override fun pick(onPicked: (List<OutgoingItem>) -> Unit) {
-        val presenter = topViewController() ?: return onError("Couldn't open the file picker")
+        val presenter = topViewController() ?: return onError(AppLocale.strings.couldntOpenPicker)
         val picker = UIDocumentPickerViewController(forOpeningContentTypes = listOf(UTTypeItem), asCopy = true)
         picker.allowsMultipleSelection = true
         val delegate = Delegate { urls ->
@@ -43,7 +44,7 @@ class IosFilePicker(private val onError: (String) -> Unit) : FilePicker {
                     null // Vanished or unreadable: skip it.
                 }
             }
-            if (items.size < urls.size) onError("Some files couldn't be read")
+            if (items.size < urls.size) onError(AppLocale.strings.someFilesUnreadable)
             if (items.isNotEmpty()) onPicked(items)
         }
         activeDelegate = delegate

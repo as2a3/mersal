@@ -40,3 +40,37 @@ private fun clean(s: String): String = buildString(s.length) {
         if (!bidi && !c.isISOControl()) append(c)
     }
 }
+
+/**
+ * An app-built message (from [com.aslan.mersal.i18n.Strings], whose arguments are already
+ * display-safe) made safe to show at most [max] chars long: like [displaySafe], but it keeps the
+ * directional isolates (U+2066–U+2069) the strings put around names, dropping any unmatched
+ * closing one and closing any left open (also when the cut falls inside one).
+ */
+fun displayMessage(s: String, max: Int): String {
+    val kept = buildString(s.length) {
+        for (c in s) {
+            val isolate = c in '⁦'..'⁩'
+            val bidi = c in '‪'..'‮' || c == '‎' || c == '‏'
+            if (isolate || (!bidi && !c.isISOControl())) append(c)
+        }
+    }
+    val cut = if (kept.length <= max || max <= 0) {
+        if (max <= 0) "" else kept
+    } else {
+        var end = max - 1
+        if (end > 0 && kept[end - 1].isHighSurrogate()) end--
+        kept.substring(0, end) + "…"
+    }
+    return buildString(cut.length + 4) {
+        var open = 0
+        for (c in cut) {
+            when (c) {
+                '⁦', '⁧', '⁨' -> { open++; append(c) }
+                '⁩' -> if (open > 0) { open--; append(c) }
+                else -> append(c)
+            }
+        }
+        repeat(open) { append('⁩') }
+    }
+}

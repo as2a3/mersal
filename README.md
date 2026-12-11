@@ -33,6 +33,15 @@ Use the run configurations provided by the run widget in your IDE's toolbar. You
     would be created in the shared group, the app's default). If a migration that already happened can no longer
     be reached, the app says so instead of silently showing no pairings.
 
+### Languages
+
+The UI is in English and Arabic (right to left). Every user-facing text lives in
+`shared/src/commonMain/kotlin/com/aslan/mersal/i18n/Strings.kt` (`EnglishStrings`, `ArabicStrings`), including the
+iOS share extension's, which reads them through `ShareLocale`. To add a text, add it to the `Strings` interface and
+to both objects. The language follows the device unless one is picked in Settings; that choice is saved
+(`language` file on Android and desktop, App Group user defaults on iOS, so the share extension uses it too).
+Peer-provided names are wrapped in Unicode direction isolates so they never reorder an Arabic sentence.
+
 ### Running tests
 
 Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:

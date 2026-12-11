@@ -1,0 +1,4 @@
+/* Arabic texts for the permission prompts in Info.plist. */
+"NSLocalNetworkUsageDescription" = "يعثر مرسال على أجهزتك الأخرى على شبكة Wi-Fi هذه ويتصل بها.";
+"NSPhotoLibraryAddUsageDescription" = "يحفظ مرسال الصور ومقاطع الفيديو التي تستلمها في مكتبتك.";
+"CFBundleDisplayName" = "مرسال";

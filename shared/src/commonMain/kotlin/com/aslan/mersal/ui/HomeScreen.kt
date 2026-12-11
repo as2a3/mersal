@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.aslan.mersal.i18n.LocalStrings
 import com.aslan.mersal.node.NearbyDevice
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.transfer.ReceivePolicy
@@ -68,6 +69,7 @@ fun HomeScreen(vm: MersalViewModel, picker: FilePicker, onOpenSettings: () -> Un
     val received by vm.received.collectAsState()
     val sending by vm.sendStatus.collectAsState()
     var textTarget by remember { mutableStateOf<NearbyDevice?>(null) }
+    val s = LocalStrings.current
 
     ScreenContainer {
         LazyColumn(
@@ -77,14 +79,14 @@ fun HomeScreen(vm: MersalViewModel, picker: FilePicker, onOpenSettings: () -> Un
             item(key = "hero") {
                 HeroCard(
                     name = displaySafe(name, 64),
-                    status = if (policy == ReceivePolicy.ASK) "Receiving: ask me" else "Receiving: only my devices",
+                    status = if (policy == ReceivePolicy.ASK) s.receivingAsk else s.receivingOnlyMine,
                     onOpenSettings = onOpenSettings,
                 )
             }
-            itemsIndexed(sending, key = { i, _ -> "send-$i" }) { _, line ->
-                SendingCard(line, Modifier.animateItem())
+            itemsIndexed(sending, key = { i, _ -> "send-$i" }) { _, status ->
+                SendingCard(status, Modifier.animateItem())
             }
-            item(key = "nearby-header") { SectionHeader("Nearby", Modifier.padding(top = Spacing.sm), count = nearby.size) }
+            item(key = "nearby-header") { SectionHeader(s.nearby, Modifier.padding(top = Spacing.sm), count = nearby.size) }
             if (nearby.isEmpty()) item(key = "nearby-empty") { NearbyEmpty(Modifier.animateItem()) }
             items(nearby, key = { it.deviceId }) { d ->
                 DeviceCard(
@@ -97,13 +99,13 @@ fun HomeScreen(vm: MersalViewModel, picker: FilePicker, onOpenSettings: () -> Un
                 )
             }
             item(key = "received-header") {
-                SectionHeader("Received", Modifier.padding(top = Spacing.md), count = received.size)
+                SectionHeader(s.received, Modifier.padding(top = Spacing.md), count = received.size)
             }
             if (received.isEmpty()) {
                 item(key = "received-empty") {
                     MersalCard(Modifier.fillMaxWidth().animateItem(), padding = PaddingValues(Spacing.xl)) {
                         Text(
-                            "Nothing received yet",
+                            s.nothingReceived,
                             style = MaterialTheme.typography.bodyMedium,
                             color = mersalColors.muted,
                             textAlign = TextAlign.Center,
@@ -157,11 +159,11 @@ private fun HeroCard(name: String, status: String, onOpenSettings: () -> Unit) {
                     colors = ButtonDefaults.buttonColors(containerColor = ink.copy(alpha = 0.14f), contentColor = ink),
                     contentPadding = PaddingValues(horizontal = Spacing.lg, vertical = 6.dp),
                     modifier = Modifier.heightIn(min = 36.dp),
-                ) { Text("Settings", style = MaterialTheme.typography.labelLarge) }
+                ) { Text(LocalStrings.current.settings, style = MaterialTheme.typography.labelLarge) }
             }
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 Text(
-                    name,
+                    LocalStrings.current.standalone(name),
                     style = MaterialTheme.typography.headlineMedium,
                     color = ink,
                     maxLines = 2,
@@ -177,16 +179,18 @@ private fun HeroCard(name: String, status: String, onOpenSettings: () -> Unit) {
     }
 }
 
-/** The percentage at the end of a "Sending to X… n%" line, or null when it has none. */
-private fun sendFraction(line: String): Float? =
-    Regex("""(\d{1,3})%$""").find(line)?.groupValues?.get(1)?.toIntOrNull()?.let { it.coerceIn(0, 100) / 100f }
-
 @Composable
-private fun SendingCard(line: String, modifier: Modifier = Modifier) {
+private fun SendingCard(status: SendStatus, modifier: Modifier = Modifier) {
+    val s = LocalStrings.current
+    val percent = status.percent
     MersalCard(modifier.fillMaxWidth()) {
-        Text(line, style = MaterialTheme.typography.titleSmall, color = mersalColors.onBackground)
+        Text(
+            if (percent == null) s.sending(status.peerName) else s.sendingPercent(status.peerName, percent),
+            style = MaterialTheme.typography.titleSmall,
+            color = mersalColors.onBackground,
+        )
         Spacer(Modifier.size(Spacing.md))
-        GradientProgressBar(sendFraction(line))
+        GradientProgressBar(percent?.let { it.coerceIn(0, 100) / 100f })
     }
 }
 
@@ -197,7 +201,7 @@ private fun NearbyEmpty(modifier: Modifier = Modifier) {
             RadarPulse(size = 112.dp)
             Spacer(Modifier.size(Spacing.md))
             Text(
-                "No devices found yet",
+                LocalStrings.current.noDevicesFound,
                 style = MaterialTheme.typography.bodyMedium,
                 color = mersalColors.muted,
                 textAlign = TextAlign.Center,
@@ -217,31 +221,32 @@ private fun DeviceCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = mersalColors
+    val s = LocalStrings.current
     MersalCard(modifier.fillMaxWidth().animateContentSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DeviceAvatar(d.platform)
             Spacer(Modifier.width(Spacing.md))
             Column(Modifier.weight(1f)) {
                 Text(
-                    displaySafe(d.name, 40),
+                    s.standalone(displaySafe(d.name, 40)),
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(displaySafe(d.platform, 20), style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                Text(s.platformName(d.platform), style = MaterialTheme.typography.bodySmall, color = colors.muted)
             }
             Spacer(Modifier.width(Spacing.sm))
-            if (d.paired) StatusBadge("Paired", colors.success) else StatusBadge("New", colors.accent)
+            if (d.paired) StatusBadge(s.badgePaired, colors.success) else StatusBadge(s.badgeNew, colors.accent)
         }
         Spacer(Modifier.size(Spacing.md))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             if (d.paired) {
-                GradientButton(onClick = onSendFile) { Text("Send file") }
-                TonalButton(onClick = onSendText) { Text("Send text") }
-                QuietButton(onClick = onUnpair) { Text("Unpair") }
+                GradientButton(onClick = onSendFile) { Text(s.sendFile) }
+                TonalButton(onClick = onSendText) { Text(s.sendText) }
+                QuietButton(onClick = onUnpair) { Text(s.unpair) }
             } else {
-                GradientButton(onClick = onPair) { Text("Pair") }
+                GradientButton(onClick = onPair) { Text(s.pair) }
             }
         }
     }
@@ -251,6 +256,7 @@ private fun DeviceCard(
 @Composable
 private fun ReceivedRow(item: ReceivedItem, vm: MersalViewModel, modifier: Modifier = Modifier) {
     val colors = mersalColors
+    val s = LocalStrings.current
     MersalCard(modifier.fillMaxWidth(), padding = PaddingValues(Spacing.md)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             when (item) {
@@ -263,12 +269,12 @@ private fun ReceivedRow(item: ReceivedItem, vm: MersalViewModel, modifier: Modif
                 when (item) {
                     is ReceivedItem.File -> {
                         Text(
-                            "${displayFileName(item.name, 60)} (${formatSize(item.size)})",
+                            s.fileWithSize(item.name, item.size),
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.onBackground,
                         )
                         Text(
-                            displayFileName(item.path, 120),
+                            s.standalone(displayFileName(item.path, 120)),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.muted,
                             maxLines = 2,
@@ -276,12 +282,12 @@ private fun ReceivedRow(item: ReceivedItem, vm: MersalViewModel, modifier: Modif
                         )
                     }
                     is ReceivedItem.Text -> Text(
-                        "Copied: " + displaySafe(item.text, 80),
+                        s.copied(item.text),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onBackground,
                     )
                     is ReceivedItem.Link -> Text(
-                        displaySafe(item.url, MAX_OPEN_URL),
+                        s.standalone(displaySafe(item.url, MAX_OPEN_URL)),
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.primaryEnd,
                         maxLines = 3,
@@ -295,7 +301,7 @@ private fun ReceivedRow(item: ReceivedItem, vm: MersalViewModel, modifier: Modif
                 vm.fileActions(item.path).map { it.label to it.run } +
                     (vm.revealFileLabel to { vm.revealFile(item.path) })
             is ReceivedItem.Text -> emptyList()
-            is ReceivedItem.Link -> if (vm.canOpen(item.url)) listOf("Open" to { vm.openLink(item.url) }) else emptyList()
+            is ReceivedItem.Link -> if (vm.canOpen(item.url)) listOf(s.open to { vm.openLink(item.url) }) else emptyList()
         }
         if (actions.isNotEmpty()) {
             Spacer(Modifier.size(Spacing.md))

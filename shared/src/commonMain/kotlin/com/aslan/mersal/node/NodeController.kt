@@ -1,5 +1,6 @@
 package com.aslan.mersal.node
 
+import com.aslan.mersal.i18n.EnglishStrings
 import com.aslan.mersal.protocol.OfferItem
 import com.aslan.mersal.transfer.OutgoingItem
 import com.aslan.mersal.transfer.ReceivePolicy
@@ -52,7 +53,10 @@ sealed interface NodeEvent {
 
     data class Paired(val name: String) : NodeEvent
 
-    data class Error(val message: String) : NodeEvent
+    /** [message] is the error in English, for logs and tests; the UI words [error] in the user's language. */
+    data class Error(val error: NodeError) : NodeEvent {
+        val message: String get() = EnglishStrings.nodeError(error)
+    }
 }
 
 /** What the UI sees of the local node. Actions run asynchronously and report through [events]. */

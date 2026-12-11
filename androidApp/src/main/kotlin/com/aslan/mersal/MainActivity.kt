@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.aslan.mersal.i18n.AppLocale
 import com.aslan.mersal.node.IncomingPrompt
 import com.aslan.mersal.node.NearbyDevice
 import com.aslan.mersal.node.NodeController
@@ -58,7 +59,7 @@ class MainActivity : ComponentActivity() {
         }
         val label = name ?: uri.lastPathSegment ?: "file"
         if (size < 0) {
-            vm.reportError("Couldn't read size of $label")
+            vm.reportError(AppLocale.strings.couldntReadSize(label))
             return null
         }
         return OutgoingItem.File(
@@ -100,7 +101,7 @@ private object PreviewController : NodeController {
 private object PreviewActions : PlatformActions {
     override fun copyToClipboard(text: String) = Unit
     override fun openLink(url: String) = Unit
-    override val revealFileLabel = "Open"
+    override val revealFileLabel get() = AppLocale.strings.open
     override fun revealFile(path: String) = Unit
 }
 

@@ -1,4 +1,5 @@
 import Foundation
+import Shared
 import UniformTypeIdentifiers
 
 /// One shared item, ready to hand to the Kotlin ShareSession.
@@ -71,7 +72,7 @@ enum ItemLoader {
     }
 
     private static func loadOne(_ provider: NSItemProvider) async -> Result<LoadedItem, LoadError> {
-        let label = provider.suggestedName ?? "Item"
+        let label = provider.suggestedName ?? L10n.defaultItemName
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             return await loadURL(provider, type: .fileURL, label: label)
         }
@@ -87,7 +88,7 @@ enum ItemLoader {
         if let type = fileType(of: provider, conformingTo: [.data]) {
             return await loadFile(provider, type: type, label: label)
         }
-        return .failure(LoadError(name: label, message: "This kind of item can't be sent."))
+        return .failure(LoadError(name: label, message: L10n.unsupportedItem))
     }
 
     /// The provider's most specific registered type that conforms to one of [types].
@@ -156,7 +157,7 @@ enum ItemLoader {
                     return
                 }
                 let result = convert(item)
-                    ?? .failure(LoadError(name: label, message: "This kind of item can't be sent."))
+                    ?? .failure(LoadError(name: label, message: L10n.unsupportedItem))
                 continuation.resume(returning: result)
             }
         }
@@ -195,6 +196,6 @@ enum ItemLoader {
     }
 
     private static func describe(_ error: Error?) -> String {
-        error?.localizedDescription ?? "It could not be loaded."
+        error?.localizedDescription ?? L10n.itemUnreadable
     }
 }

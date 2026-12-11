@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import com.aslan.mersal.i18n.Localized
 import com.aslan.mersal.platform.FilePicker
 import com.aslan.mersal.ui.HomeScreen
 import com.aslan.mersal.ui.IncomingDialog
@@ -51,17 +52,19 @@ fun App(
         }
     }
 
-    MersalTheme {
-        Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
-            Box(Modifier.padding(inner)) {
-                if (settings) {
-                    SettingsScreen(controller, onBack = { settings = false })
-                } else {
-                    HomeScreen(vm, picker, onOpenSettings = { settings = true })
+    Localized {
+        MersalTheme {
+            Scaffold(snackbarHost = { SnackbarHost(snackbar) }) { inner ->
+                Box(Modifier.padding(inner)) {
+                    if (settings) {
+                        SettingsScreen(controller, onBack = { settings = false })
+                    } else {
+                        HomeScreen(vm, picker, onOpenSettings = { settings = true })
+                    }
                 }
             }
+            pairing?.let { PairingDialog(it) }
+            incoming?.let { IncomingDialog(it) }
         }
-        pairing?.let { PairingDialog(it) }
-        incoming?.let { IncomingDialog(it) }
     }
 }

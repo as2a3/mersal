@@ -1,8 +1,11 @@
 package com.aslan.mersal.ui
 
+import com.aslan.mersal.i18n.ArabicStrings
+import com.aslan.mersal.i18n.EnglishStrings
 import com.aslan.mersal.node.IncomingPrompt
 import com.aslan.mersal.node.NearbyDevice
 import com.aslan.mersal.node.NodeController
+import com.aslan.mersal.node.NodeError
 import com.aslan.mersal.node.NodeEvent
 import com.aslan.mersal.node.PairingPrompt
 import com.aslan.mersal.node.SendProgress
@@ -79,7 +82,7 @@ class MersalViewModelTest {
     private fun TestScope.setup(): Triple<FakeController, RecordingActions, MersalViewModel> {
         val c = FakeController()
         val a = RecordingActions()
-        return Triple(c, a, MersalViewModel(c, a, backgroundScope))
+        return Triple(c, a, MersalViewModel(c, a, backgroundScope) { EnglishStrings })
     }
 
     @Test
@@ -130,7 +133,7 @@ class MersalViewModelTest {
     @Test
     fun errorsSurfaceAsMessages() = runTest(UnconfinedTestDispatcher()) {
         val (c, _, vm) = setup()
-        c.events.emit(NodeEvent.Error("boom"))
+        c.events.emit(NodeEvent.Error(NodeError.Unexpected("boom")))
         assertEquals("boom", vm.messages.value)
     }
 
@@ -170,7 +173,7 @@ class MersalViewModelTest {
 
         a.failCopy = false
         c.events.emit(NodeEvent.Received("x", ReceivedItem.Text("again")))
-        c.events.emit(NodeEvent.Error("later"))
+        c.events.emit(NodeEvent.Error(NodeError.Unexpected("later")))
         assertEquals(listOf("again"), a.copied)
         assertEquals(2, vm.received.value.size)
         assertEquals("later", vm.messages.value)
@@ -195,12 +198,12 @@ class MersalViewModelTest {
         val (c, _, vm) = setup()
         assertEquals(emptyList(), vm.sendStatus.value)
         c.activeSends.value = listOf(SendProgress("t1", "d1", "Laptop", 0, 200))
-        assertEquals(listOf("Sending to Laptop\u2026 0%"), vm.sendStatus.value)
+        assertEquals(listOf(SendStatus("Laptop", 0)), vm.sendStatus.value)
         c.activeSends.value = listOf(
             SendProgress("t1", "d1", "Laptop", 50, 200),
             SendProgress("t2", "d2", "Phone", 0, 0),
         )
-        assertEquals(listOf("Sending to Laptop\u2026 25%", "Sending to Phone\u2026"), vm.sendStatus.value)
+        assertEquals(listOf(SendStatus("Laptop", 25), SendStatus("Phone", null)), vm.sendStatus.value)
         c.activeSends.value = emptyList()
         assertEquals(emptyList(), vm.sendStatus.value)
     }
@@ -211,5 +214,19 @@ class MersalViewModelTest {
         a.failOpen = true
         vm.openLink("https://example.com")
         assertTrue(vm.messages.value!!.contains("nope"))
+    }
+
+    @Test
+    fun messagesFollowTheLanguage() = runTest(UnconfinedTestDispatcher()) {
+        val c = FakeController()
+        var strings: com.aslan.mersal.i18n.Strings = EnglishStrings
+        val vm = MersalViewModel(c, RecordingActions(), backgroundScope) { strings }
+        c.events.emit(NodeEvent.Sent("Laptop", 3))
+        assertEquals("Sent 3 items to Laptop", vm.info.value)
+        strings = ArabicStrings
+        c.events.emit(NodeEvent.Sent("Laptop", 3))
+        assertEquals("تم إرسال 3 عناصر إلى \u2068Laptop\u2069", vm.info.value)
+        c.events.emit(NodeEvent.Error(NodeError.Rejected("declined")))
+        assertEquals("رُفض الإرسال: رفض الجهاز الآخر الاستلام", vm.messages.value)
     }
 }

@@ -2,6 +2,7 @@ package com.aslan.mersal.share
 
 import com.aslan.mersal.discovery.Discovery
 import com.aslan.mersal.discovery.PeerEndpoint
+import com.aslan.mersal.i18n.ShareLocale
 import com.aslan.mersal.node.IosNodePlatform
 import com.aslan.mersal.node.MersalNode
 import com.aslan.mersal.node.NodeEvent
@@ -154,21 +155,21 @@ class ShareSession internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: KeychainException) {
-                ShareState.Failed("The Keychain refused to load this device's identity (OSStatus ${e.status}).")
+                ShareState.Failed(ShareLocale.strings().keychainRefusedLoad(e.status.toString()))
             } catch (e: Exception) {
-                ShareState.Failed("Mersal could not start: ${e.message ?: e::class.simpleName}")
+                ShareState.Failed(ShareLocale.strings().couldNotStart(e.message ?: e::class.simpleName.orEmpty()))
             }
             deliver { onState(state) }
         })
     }
 
     private suspend fun open(): ShareState {
-        val storage = locate() ?: return ShareState.Failed("Mersal's shared storage is unavailable.")
+        val storage = locate() ?: return ShareState.Failed(ShareLocale.strings().sharedStorageUnavailable)
         val fm = NSFileManager.defaultManager
         // While the app moves the identity, the keychain must not be touched at all.
-        if (fm.fileExistsAtPath(migrationMarkerPath(storage.stateDir))) return ShareState.NeedsSetup(SETUP_MESSAGE)
-        if (!isStorageReady(storage.stateDir)) return ShareState.NeedsSetup(SETUP_MESSAGE)
-        val identity = storage.loadIdentity() ?: return ShareState.NeedsSetup(SETUP_MESSAGE)
+        if (fm.fileExistsAtPath(migrationMarkerPath(storage.stateDir))) return ShareState.NeedsSetup(ShareLocale.strings().openAppToFinishSetup)
+        if (!isStorageReady(storage.stateDir)) return ShareState.NeedsSetup(ShareLocale.strings().openAppToFinishSetup)
+        val identity = storage.loadIdentity() ?: return ShareState.NeedsSetup(ShareLocale.strings().openAppToFinishSetup)
         val platform = IosNodePlatform(
             stateDir = storage.stateDir,
             saveDir = NSTemporaryDirectory(), // Never used: a send-only node receives nothing.
@@ -219,7 +220,7 @@ class ShareSession internal constructor(
      */
     fun send(deviceId: String, items: List<ShareItem>, onProgress: (Double) -> Unit, onDone: (String?) -> Unit) {
         if (closed.load()) return
-        val n = node.value ?: return deliver { onDone("Not ready") }
+        val n = node.value ?: return deliver { onDone(ShareLocale.strings().notReady) }
         var outcome: Outcome? = null // Set by the body if it ran to the end; read after completion.
         val job = scope.launch(start = CoroutineStart.LAZY) {
             outcome = try {
@@ -227,12 +228,12 @@ class ShareSession internal constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Outcome(e.message ?: e::class.simpleName ?: "Send failed")
+                Outcome(ShareLocale.strings().sendFailed(e.message ?: e::class.simpleName.orEmpty()))
             }
         }
         if (!sendJob.compareAndSet(null, job)) {
             job.cancel()
-            return deliver { onDone("Another send is in progress") }
+            return deliver { onDone(ShareLocale.strings().anotherSendInProgress) }
         }
         // Runs however the job ends, even if it is cancelled before its body ever runs.
         job.invokeOnCompletion { cause ->
@@ -242,7 +243,7 @@ class ShareSession internal constructor(
                 val message = when {
                     ended != null -> ended.message
                     cause is CancellationException -> CANCELLED
-                    else -> "Send failed: ${cause ?: "unknown error"}" // e.g. a non-Exception Throwable
+                    else -> ShareLocale.strings().sendFailed(cause?.toString() ?: ShareLocale.strings().unknownError) // e.g. a non-Exception Throwable
                 }
                 deliver { onDone(message) }
             } catch (e: Throwable) {
@@ -258,10 +259,10 @@ class ShareSession internal constructor(
 
     /** Sends; returns null on success, else the message for onDone. */
     private suspend fun run(n: MersalNode, deviceId: String, items: List<ShareItem>, onProgress: (Double) -> Unit): String? {
-        if (items.isEmpty()) return "Nothing to send"
+        if (items.isEmpty()) return ShareLocale.strings().nothingToSend
         val outgoing = items.map { item ->
             when (item) {
-                is ShareItem.File -> outgoingFile(item) ?: return "Couldn't read ${item.name.ifBlank { item.path }}"
+                is ShareItem.File -> outgoingFile(item) ?: return ShareLocale.strings().couldntRead(item.name.ifBlank { item.path })
                 is ShareItem.Text -> OutgoingItem.Text(item.text)
                 is ShareItem.Link -> OutgoingItem.Link(item.url)
             }
@@ -280,7 +281,7 @@ class ShareSession internal constructor(
                 if (reported < 1.0) deliver { onProgress(1.0) }
                 null
             }
-            is NodeEvent.Error -> outcome.message
+            is NodeEvent.Error -> ShareLocale.strings().nodeError(outcome.error)
             else -> "Unexpected result: $outcome"
         }
     }
@@ -327,7 +328,7 @@ class ShareSession internal constructor(
     }
 
     companion object {
-        /** [start]'s [ShareState.NeedsSetup] message. */
+        /** [start]'s [ShareState.NeedsSetup] message in English (it is worded in the app's language). */
         const val SETUP_MESSAGE = "Open Mersal to finish setup."
 
         /** [send]'s onDone message after [cancel]. */

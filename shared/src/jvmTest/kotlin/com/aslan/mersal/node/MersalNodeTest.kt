@@ -269,7 +269,7 @@ class MersalNodeTest {
         a.meet(b)
         a.node.nearby.awaitTrue { list -> list.any { it.deviceId == b.node.deviceId && !it.paired } }
         a.node.send(b.node.deviceId, listOf(OutgoingItem.Text("hi")))
-        assertEquals(NodeEvent.Error("not paired"), a.awaitEvent<NodeEvent.Error>())
+        assertEquals(NodeEvent.Error(NodeError.NotPaired), a.awaitEvent<NodeEvent.Error>())
         delay(300)
         assertEquals(emptyList(), b.events.value)
         assertNull(b.node.incomingPrompt.value)
@@ -284,7 +284,7 @@ class MersalNodeTest {
         // An endpoint claiming to be B, served by C (e.g. spoofed discovery): manual entries win.
         a.node.addManualPeer(b.endpoint(port = c.node.port))
         a.node.send(b.node.deviceId, listOf(OutgoingItem.Text("secret")))
-        assertEquals(NodeEvent.Error("fingerprint mismatch"), a.awaitEvent<NodeEvent.Error>())
+        assertEquals(NodeEvent.Error(NodeError.FingerprintMismatch), a.awaitEvent<NodeEvent.Error>())
         delay(300)
         assertEquals(emptyList(), c.events.value)
         assertNull(c.node.incomingPrompt.value)
@@ -672,7 +672,7 @@ class MersalNodeTest {
         a.meet(b)
         a.node.pair(b.node.deviceId)
         assertEquals(
-            NodeEvent.Error("Pairing refused \u2014 too many attempts, try again in a minute"),
+            NodeEvent.Error(NodeError.PairingThrottled),
             a.awaitEvent<NodeEvent.Error>(),
         )
         assertNull(b.node.pairingPrompt.value)
