@@ -1,38 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Mersal mark (art/logo/mersal-mark.svg), scaled 0.08 and centred in the 108 dp canvas so it
-     stays inside the 66 dp safe zone (farthest stroke edge 31 dp from centre). -->
+<!-- The Mersal mark (art/logo/mersal-mark.svg), scaled 0.0864 and centred in the 108 dp canvas so it
+     stays inside the 66 dp safe zone (farthest edge ~29.7 dp from centre). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group android:scaleX="0.08" android:scaleY="0.08" android:translateX="13.04" android:translateY="13.04">
-        <group android:translateX="-26" android:translateY="18">
-            <path android:pathData="M300,740 V300 L512,540 L776,248" android:strokeWidth="92" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000">
-                <aapt:attr name="android:strokeColor">
-                    <gradient android:type="linear" android:startX="339" android:startY="698" android:endX="737" android:endY="290">
-                        <item android:offset="0" android:color="#FF2DD4BF" />
-                        <item android:offset="1" android:color="#FF38BDF8" />
-                    </gradient>
-                </aapt:attr>
-            </path>
-            <path android:pathData="M647,266 L776,248 L771,378" android:strokeWidth="92" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000">
-                <aapt:attr name="android:strokeColor">
-                    <gradient android:type="linear" android:startX="339" android:startY="698" android:endX="737" android:endY="290">
-                        <item android:offset="0" android:color="#FF2DD4BF" />
-                        <item android:offset="1" android:color="#FF38BDF8" />
-                    </gradient>
-                </aapt:attr>
-            </path>
-            <path android:pathData="M724,480 V740" android:strokeWidth="92" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000">
-                <aapt:attr name="android:strokeColor">
-                    <gradient android:type="linear" android:startX="339" android:startY="698" android:endX="737" android:endY="290">
-                        <item android:offset="0" android:color="#FF2DD4BF" />
-                        <item android:offset="1" android:color="#FF38BDF8" />
-                    </gradient>
-                </aapt:attr>
-            </path>
+    <group android:translateX="54" android:translateY="54">
+        <group android:scaleX="0.0864" android:scaleY="0.0864">
+            <group android:translateX="-519" android:translateY="-460">
+                <path
+                    android:pathData="M444,370 C446,294 464,252 488,228 C534,278 566,346 574,402 Z"
+                    android:fillColor="#FF38BDF8"
+                    android:fillAlpha="0.55" />
+                <path
+                    android:pathData="M764,348 Q730,378 704,388 C700,476 616,588 492,646 C402,688 316,694 246,668 C304,636 352,598 396,544 C332,456 308,338 336,232 C432,288 502,358 546,426 C578,362 626,322 676,328 Q724,332 764,348 Z">
+                    <aapt:attr name="android:fillColor">
+                        <gradient android:type="linear" android:startX="250" android:startY="700" android:endX="770" android:endY="240">
+                            <item android:offset="0" android:color="#FF2DD4BF" />
+                            <item android:offset="1" android:color="#FF38BDF8" />
+                        </gradient>
+                    </aapt:attr>
+                </path>
+                <path
+                    android:pathData="M764,264 a28,28 0 1,0 0,56 a28,28 0 1,0 0,-56 z"
+                    android:fillColor="#FFF59E0B" />
+            </group>
         </group>
     </group>
 </vector>
